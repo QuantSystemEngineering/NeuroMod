@@ -1,0 +1,6 @@
+dist
+node_modules
+public
+*.config.js
+*.config.cjs
+*.config.ts

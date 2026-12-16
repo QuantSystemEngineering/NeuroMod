@@ -1,0 +1,363 @@
+/* Version Control Panel Styles */
+.version-control-panel {
+  position: fixed;
+  top: 60px;
+  right: 20px;
+  width: 400px;
+  max-height: 80vh;
+  background: #1a1a1a;
+  border: 1px solid #333;
+  border-radius: 8px;
+  padding: 20px;
+  color: #fff;
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  overflow-y: auto;
+  box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+  z-index: 1000;
+}
+
+.version-control-toggle {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  z-index: 1001;
+}
+
+.toggle-btn {
+  background: #2d5a87;
+  border: none;
+  color: white;
+  padding: 10px 15px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.toggle-btn:hover {
+  background: #3a6ba5;
+}
+
+.panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+  border-bottom: 1px solid #333;
+  padding-bottom: 10px;
+}
+
+.panel-header h3 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.close-btn {
+  background: none;
+  border: none;
+  color: #999;
+  font-size: 20px;
+  cursor: pointer;
+  padding: 0;
+  width: 24px;
+  height: 24px;
+}
+
+.close-btn:hover {
+  color: #fff;
+}
+
+.quick-actions {
+  margin-bottom: 20px;
+}
+
+.save-section {
+  display: flex;
+  gap: 10px;
+}
+
+.description-input {
+  flex: 1;
+  padding: 8px;
+  border: 1px solid #555;
+  border-radius: 4px;
+  background: #2a2a2a;
+  color: #fff;
+  font-size: 14px;
+}
+
+.save-btn {
+  background: #28a745;
+  border: none;
+  color: white;
+  padding: 8px 12px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.save-btn:hover {
+  background: #218838;
+}
+
+.branch-section {
+  margin-bottom: 20px;
+}
+
+.branch-section h4 {
+  margin: 0 0 10px 0;
+  font-size: 16px;
+}
+
+.branch-controls {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.branch-selector {
+  flex: 1;
+  padding: 6px;
+  border: 1px solid #555;
+  border-radius: 4px;
+  background: #2a2a2a;
+  color: #fff;
+  font-size: 14px;
+}
+
+.create-branch-btn {
+  background: #6f42c1;
+  border: none;
+  color: white;
+  padding: 6px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.create-branch-btn:hover {
+  background: #5a32a3;
+}
+
+.create-branch-form {
+  display: flex;
+  gap: 8px;
+  padding: 10px;
+  background: #2a2a2a;
+  border-radius: 4px;
+}
+
+.branch-name-input {
+  flex: 1;
+  padding: 6px;
+  border: 1px solid #555;
+  border-radius: 4px;
+  background: #1a1a1a;
+  color: #fff;
+  font-size: 14px;
+}
+
+.confirm-btn {
+  background: #28a745;
+  border: none;
+  color: white;
+  padding: 6px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.cancel-btn {
+  background: #6c757d;
+  border: none;
+  color: white;
+  padding: 6px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.version-history h4 {
+  margin: 0 0 10px 0;
+  font-size: 16px;
+}
+
+.version-list {
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.version-item {
+  background: #2a2a2a;
+  border: 1px solid #444;
+  border-radius: 6px;
+  padding: 12px;
+  margin-bottom: 10px;
+  transition: all 0.2s;
+}
+
+.version-item:hover {
+  border-color: #666;
+}
+
+.version-item.selected {
+  border-color: #007acc;
+  background: #1e3a5f;
+}
+
+.version-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.version-number {
+  font-weight: bold;
+  color: #4CAF50;
+}
+
+.version-date {
+  font-size: 12px;
+  color: #999;
+}
+
+.version-description {
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+
+.version-metadata {
+  display: flex;
+  gap: 10px;
+  font-size: 12px;
+  color: #bbb;
+  margin-bottom: 8px;
+}
+
+.version-changes {
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+
+.version-changes ul {
+  margin: 4px 0;
+  padding-left: 16px;
+}
+
+.version-changes li {
+  margin-bottom: 2px;
+}
+
+.version-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.version-actions button {
+  padding: 4px 8px;
+  border: none;
+  border-radius: 3px;
+  cursor: pointer;
+  font-size: 11px;
+  color: white;
+}
+
+.load-btn {
+  background: #007acc;
+}
+
+.rollback-btn {
+  background: #ff6b35;
+}
+
+.select-btn {
+  background: #6c757d;
+}
+
+.delete-btn {
+  background: #dc3545;
+}
+
+.delete-btn:disabled {
+  background: #666;
+  cursor: not-allowed;
+}
+
+.version-actions button:hover:not(:disabled) {
+  opacity: 0.8;
+}
+
+.no-versions {
+  text-align: center;
+  padding: 20px;
+  color: #999;
+}
+
+.version-stats {
+  margin: 20px 0;
+}
+
+.version-stats h4 {
+  margin: 0 0 10px 0;
+  font-size: 16px;
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.stat-item {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px;
+  background: #2a2a2a;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.stat-label {
+  color: #bbb;
+}
+
+.stat-value {
+  color: #4CAF50;
+  font-weight: bold;
+}
+
+.import-export {
+  margin-top: 20px;
+  border-top: 1px solid #333;
+  padding-top: 20px;
+}
+
+.import-export h4 {
+  margin: 0 0 10px 0;
+  font-size: 16px;
+}
+
+.backup-controls {
+  display: flex;
+  gap: 10px;
+}
+
+.export-btn, .import-btn {
+  background: #17a2b8;
+  border: none;
+  color: white;
+  padding: 8px 12px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 14px;
+  text-decoration: none;
+  display: inline-block;
+}
+
+.export-btn:hover, .import-btn:hover {
+  background: #138496;
+}

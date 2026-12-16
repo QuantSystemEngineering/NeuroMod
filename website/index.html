@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NeuroMod — Next-Gen Drum &amp; Bass DAW &amp; VST3 | DSGNRG</title>
+  <meta name="description" content="NeuroMod by DSGNRG: Hybrid C++17 JUCE 8 &amp; React Drum &amp; Bass DAW, VST3/AU plugin, and Headless CLI engine with NeuroReese, SubLock 808, BreakSlicer Pro, Per-Track VST3 Hosting, and NeuroMod Harmony." />
+  <style>
+    :root {
+      --bg: #07090f;
+      --surface: #0e1320;
+      --surface-2: #141b2d;
+      --border: rgba(110, 231, 255, 0.16);
+      --cyan: #22d3ee;
+      --emerald: #10b981;
+      --violet: #a855f7;
+      --rose: #f43f5e;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: radial-gradient(circle at 20% 0%, rgba(34, 211, 238, 0.12), transparent 40%),
+                  radial-gradient(circle at 80% 10%, rgba(168, 85, 247, 0.12), transparent 45%),
+                  var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      overflow-x: hidden;
+    }
+    a { color: inherit; text-decoration: none; }
+    .container { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+
+    /* Nav */
+    nav {
+      position: sticky; top: 0; z-index: 50;
+      backdrop-filter: blur(14px);
+      background: rgba(7, 9, 15, 0.78);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner {
+      display: flex; align-items: center; justify-content: space-between;
+      height: 68px;
+    }
+    .brand {
+      display: flex; align-items: center; gap: 10px;
+      font-weight: 800; letter-spacing: 0.08em; font-size: 1.15rem;
+    }
+    .brand-dot {
+      width: 12px; height: 12px; border-radius: 50%;
+      background: linear-gradient(135deg, var(--cyan), var(--violet));
+      box-shadow: 0 0 14px var(--cyan);
+    }
+    .nav-links { display: flex; gap: 26px; font-size: 0.92rem; color: var(--muted); }
+    .nav-links a:hover { color: var(--cyan); }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 11px 20px; border-radius: 10px; font-weight: 600; font-size: 0.92rem;
+      transition: transform 0.15s ease, box-shadow 0.2s ease, background 0.2s ease;
+      cursor: pointer; border: 1px solid transparent;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--cyan), var(--violet));
+      color: #05070c;
+      box-shadow: 0 0 24px rgba(34, 211, 238, 0.28);
+    }
+    .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 0 32px rgba(34, 211, 238, 0.45); }
+    .btn-outline {
+      border-color: var(--border); background: rgba(20, 27, 45, 0.65); color: var(--text);
+    }
+    .btn-outline:hover { border-color: var(--cyan); color: var(--cyan); }
+
+    /* Hero */
+    .hero { padding: 84px 0 64px; text-align: center; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 6px 14px; border-radius: 999px; font-size: 0.8rem; font-weight: 600;
+      letter-spacing: 0.06em; text-transform: uppercase;
+      background: rgba(34, 211, 238, 0.1); border: 1px solid rgba(34, 211, 238, 0.3);
+      color: var(--cyan); margin-bottom: 22px;
+    }
+    h1 {
+      font-size: clamp(2.4rem, 5.5vw, 4.3rem);
+      font-weight: 900; line-height: 1.08; letter-spacing: -0.025em;
+      margin-bottom: 20px;
+    }
+    .grad {
+      background: linear-gradient(90deg, var(--cyan), #818cf8, var(--violet));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .hero p {
+      max-width: 720px; margin: 0 auto 32px; font-size: 1.12rem; color: var(--muted);
+    }
+    .hero-cta { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin-bottom: 44px; }
+
+    /* Live Oscilloscope Card */
+    .scope-card {
+      background: linear-gradient(180deg, rgba(20, 27, 45, 0.9), rgba(10, 14, 24, 0.95));
+      border: 1px solid var(--border); border-radius: 18px;
+      padding: 18px; box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+      max-width: 960px; margin: 0 auto;
+    }
+    .scope-bar {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 0.8rem; color: var(--muted); margin-bottom: 12px; padding: 0 6px;
+    }
+    .scope-pills { display: flex; gap: 8px; flex-wrap: wrap; }
+    .pill {
+      padding: 3px 10px; border-radius: 6px; font-family: monospace; font-size: 0.75rem;
+      background: rgba(34, 211, 238, 0.1); color: var(--cyan); border: 1px solid rgba(34, 211, 238, 0.2);
+    }
+    canvas#scope {
+      width: 100%; height: 190px; display: block; border-radius: 10px;
+      background: #050811; border: 1px solid rgba(148, 163, 184, 0.12);
+    }
+
+    /* Sections */
+    section { padding: 72px 0; }
+    .section-head { text-align: center; margin-bottom: 48px; }
+    .section-head h2 { font-size: clamp(1.75rem, 3.2vw, 2.5rem); font-weight: 800; margin-bottom: 12px; }
+    .section-head p { color: var(--muted); max-width: 640px; margin: 0 auto; }
+
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 20px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      padding: 24px; transition: border-color 0.2s ease, transform 0.2s ease;
+    }
+    .card:hover { border-color: rgba(34, 211, 238, 0.5); transform: translateY(-2px); }
+    .card-tag {
+      display: inline-block; font-size: 0.72rem; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.08em; padding: 4px 10px; border-radius: 6px; margin-bottom: 12px;
+      background: rgba(168, 85, 247, 0.14); color: #d8b4fe;
+    }
+    .card-tag.cyan { background: rgba(34, 211, 238, 0.14); color: var(--cyan); }
+    .card-tag.emerald { background: rgba(16, 185, 129, 0.14); color: var(--emerald); }
+    .card h3 { font-size: 1.18rem; margin-bottom: 8px; }
+    .card p { font-size: 0.94rem; color: var(--muted); }
+
+    /* Stats / Specs */
+    .specs {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 16px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 16px; padding: 28px;
+    }
+    .spec-item { text-align: center; }
+    .spec-val { font-size: 1.9rem; font-weight: 900; color: var(--cyan); }
+    .spec-lbl { font-size: 0.85rem; color: var(--muted); }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border); padding: 40px 0;
+      text-align: center; color: var(--muted); font-size: 0.88rem;
+    }
+    @media (max-width: 720px) {
+      .nav-links { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <nav>
+    <div class="container nav-inner">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span>NEUROMOD</span>
+      </div>
+      <div class="nav-links">
+        <a href="#synths">Synths &amp; DSP</a>
+        <a href="#workflow">DAW &amp; Hosting</a>
+        <a href="#headless">Headless CLI</a>
+      </div>
+      <a class="btn btn-primary" href="#download">Get NeuroMod</a>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <div class="container">
+      <div class="badge">DSGNRG Audio Engine v2.0 • JUCE 8 + C++17 + React</div>
+      <h1>The Alien <span class="grad">Drum &amp; Bass DAW</span> &amp; VST3 Engine</h1>
+      <p>
+        Zero-allocation C++17 real-time DSP synths, 16-slice spectral break slicing, per-track VST3 hosting with PDC,
+        NeuroMod-style arranger clips, NeuroMod harmonic vectors, and 24-bit fast-bounce stem export — in one standalone DAW, VST3 plugin, and headless CLI.
+      </p>
+      <div class="hero-cta">
+        <a class="btn btn-primary" href="#download">Download Standalone &amp; VST3</a>
+        <a class="btn btn-outline" href="#synths">Explore the DSP Arsenal</a>
+      </div>
+
+      <div class="scope-card">
+        <div class="scope-bar">
+          <span>NEUROMOD MASTER BUS • 174.0 BPM • 8 DISCRETE STEREO OUTS</span>
+          <div class="scope-pills">
+            <span class="pill">0-ALLOC RT</span>
+            <span class="pill">ANTI-CLICK 4/6ms</span>
+            <span class="pill">VST3 + PDC</span>
+          </div>
+        </div>
+        <canvas id="scope" width="920" height="190"></canvas>
+      </div>
+    </div>
+  </header>
+
+  <section id="synths">
+    <div class="container">
+      <div class="section-head">
+        <h2>Native C++17 DSP Instrument Arsenal</h2>
+        <p>Engineered for 174 BPM Neurofunk, Liquid, Jungle, and Halftime with zero audio-thread heap allocations and click-free micro-fades.</p>
+      </div>
+      <div class="grid-3">
+        <div class="card">
+          <span class="card-tag cyan">Ch 2 • Mid Bass</span>
+          <h3>NeuroReeseVoice</h3>
+          <p>Multi-saw unison with 3-band Linkwitz-Riley crossover, Chebyshev wavefolder, 2D vowel formant pad (A-E-I-O-U), and 32-sample onset smoothing.</p>
+        </div>
+        <div class="card">
+          <span class="card-tag emerald">Ch 1 • Sub Bass</span>
+          <h3>SubLock 808</h3>
+          <p>Phase-locked pure sine sub with transient pitch drop, DC-balanced harmonic saturation, and kick-triggered 2 ms sidechain ducking.</p>
+        </div>
+        <div class="card">
+          <span class="card-tag">Ch 3 &amp; 4 • Pads &amp; Leads</span>
+          <h3>LiquidVerve</h3>
+          <p>8-voice polyphonic synthesizer powered by a 24 dB/oct Moog-style ladder filter, filter envelope modulation, and guarded retrigger states.</p>
+        </div>
+        <div class="card">
+          <span class="card-tag cyan">Ch 12 • Breaks</span>
+          <h3>BreakSlicer Pro</h3>
+          <p>AudioFormatManager streaming for WAV/FLAC/AIFF/MP3 into 16 zero-crossing transient slices with 32-sample raised-cosine micro-fades.</p>
+        </div>
+        <div class="card">
+          <span class="card-tag emerald">Ch 10 &amp; 11 • Drums</span>
+          <h3>DrumSamplerVoice</h3>
+          <p>Zero-allocation velocity-layered drum engine with discrete Kick/Snare bus routing, 64-sample choke fades, and 0.5 ms anti-click attack floor.</p>
+        </div>
+        <div class="card">
+          <span class="card-tag">Modulation</span>
+          <h3>ModMatrix &amp; Automation</h3>
+          <p>Anti-zipper real-time modulation matrix plus Touch, Latch, and Write automation lanes driving internal DSP and hosted VST3 parameters.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="workflow">
+    <div class="container">
+      <div class="section-head">
+        <h2>Full DAW Workflow &amp; Third-Party VST3 Hosting</h2>
+        <p>From symbolic harmonic prototyping to per-track VST3 inserts, live recording, and 24-bit multi-track stem bouncing.</p>
+      </div>
+      <div class="grid-3">
+        <div class="card">
+          <span class="card-tag cyan">Hosting &amp; PDC</span>
+          <h3>Per-Track VST3 Host</h3>
+          <p>Out-of-process crash-safe plugin scanner, discrete per-track insert routing before master summing, PDC latency reporting, and XML state persistence.</p>
+        </div>
+        <div class="card">
+          <span class="card-tag emerald">Arranger &amp; Harmony</span>
+          <h3>NeuroMod Clips &amp; Harmonic Vectors</h3>
+          <p>Non-destructive clip looping, split/crop/consolidate, Master Harmonic Lane, Markov chord suggestions, PhraseFactory, and 15-genre templates.</p>
+        </div>
+        <div class="card">
+          <span class="card-tag">Audio &amp; Capture</span>
+          <h3>Audio Tracks &amp; Recording</h3>
+          <p>Wait-free native AudioTrackEngine with waveform peak overviews, lock-free live MIDI/Audio recording rings, and sample-accurate metronome.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="headless">
+    <div class="container">
+      <div class="specs">
+        <div class="spec-item"><div class="spec-val">8</div><div class="spec-lbl">Discrete Stereo Output Buses</div></div>
+        <div class="spec-item"><div class="spec-val">15x–44x</div><div class="spec-lbl">Offline 24-bit WAV Stem Bounce</div></div>
+        <div class="spec-item"><div class="spec-val">0</div><div class="spec-lbl">Audio-Thread Heap Allocations</div></div>
+        <div class="spec-item"><div class="spec-val">JSON-RPC</div><div class="spec-lbl">Headless CLI &amp; TCP Daemon</div></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="download" style="text-align:center; padding-top: 24px;">
+    <div class="container">
+      <div class="card" style="max-width: 760px; margin: 0 auto; padding: 38px 28px;">
+        <span class="card-tag cyan">Windows x64 • Standalone &amp; VST3</span>
+        <h2 style="margin-bottom: 12px;">Ready to Run NeuroMod?</h2>
+        <p style="margin-bottom: 24px;">
+          Available as a Standalone Desktop DAW (<code>NeuroMod.exe</code>), VST3 Plugin (<code>NeuroMod.vst3</code>),
+          and Headless CLI / JSON-RPC Daemon (<code>dsgnrg-cli.exe</code>).
+        </p>
+        <div class="hero-cta" style="margin-bottom: 0;">
+          <a class="btn btn-primary" href="mailto:contact@dsgnrg.art?subject=NeuroMod%20Access">Request Build / Beta Access</a>
+          <a class="btn btn-outline" href="https://dsgnrg.art" target="_blank" rel="noopener">Visit DSGNRG.art</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div class="container">
+      <p>© 2026 DSGNRG Audio • <strong>neuromod.dsgnrg.art</strong> • Built with JUCE 8, C++17 &amp; React</p>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById('scope');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      let t = 0;
+      function draw() {
+        const w = canvas.width, h = canvas.height;
+        ctx.fillStyle = '#050811';
+        ctx.fillRect(0, 0, w, h);
+
+        // Subtle grid
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+        ctx.lineWidth = 1;
+        for (let y = 32; y < h; y += 32) {
+          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+        }
+
+        // Reese + Sub waveform
+        const grad = ctx.createLinearGradient(0, 0, w, 0);
+        grad.addColorStop(0, '#22d3ee');
+        grad.addColorStop(0.5, '#818cf8');
+        grad.addColorStop(1, '#a855f7');
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        for (let x = 0; x < w; x++) {
+          const p = (x / w) * Math.PI * 10;
+          const sub = Math.sin(p * 0.5 + t * 2.2) * 34;
+          const reese = Math.sin(p * 1.5 - t * 3.8) * 20 * Math.cos(t * 0.7 + x * 0.004);
+          const harmonic = Math.sin(p * 3.1 + t * 5.4) * 9;
+          const y = h / 2 + sub + reese + harmonic;
+          if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        t += 0.025;
+        requestAnimationFrame(draw);
+      }
+      draw();
+    })();
+  </script>
+</body>
+</html>

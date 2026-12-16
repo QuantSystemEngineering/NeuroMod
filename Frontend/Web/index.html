@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="./dnb-icon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>RAIDEN ALIEN DNB DAW</title>
+    <meta name="description" content="AI-powered Drum & Bass MIDI composition system with NeuroMod DAW & Reaper link" />
+    <script>
+      (function () {
+        try {
+          var valid = { 'cyber-obsidian': 1, 'cool-slate': 1, 'true-achromatic': 1, 'warm-earthy': 1, 'universal-navy': 1 };
+          var id = localStorage.getItem('neuromod.ui.themeTemplate');
+          document.documentElement.setAttribute('data-theme', valid[id] ? id : 'cyber-obsidian');
+        } catch (_) {
+          document.documentElement.setAttribute('data-theme', 'cyber-obsidian');
+        }
+      })();
+    </script>
+
+    <!-- Theme -->
+    <style>
+      :root {
+        --dnb-primary: #00ff88;
+        --dnb-secondary: #ff0088;
+        --dnb-accent: #0088ff;
+        --dnb-dark: #0a0a0a;
+        --dnb-darker: #050505;
+        --dnb-grid: rgba(0, 255, 136, 0.1);
+      }
+
+      body {
+        margin: 0;
+        font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+        background: var(--dnb-darker);
+        color: var(--dnb-primary);
+        overflow-x: hidden;
+      }
+
+      .orbitron {
+        font-family: 'Orbitron', 'Cascadia Code', 'Segoe UI', ui-monospace, monospace;
+      }
+
+      /* Cyberpunk grid background */
+      body::before {
+        content: '';
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background-image:
+          linear-gradient(rgba(0, 255, 136, 0.03) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(0, 255, 136, 0.03) 1px, transparent 1px);
+        background-size: 50px 50px;
+        pointer-events: none;
+        z-index: -1;
+      }
+
+      @keyframes spin {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+      }
+
+      @keyframes spinRev {
+        0% { transform: rotate(360deg); }
+        100% { transform: rotate(0deg); }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <!-- High-Performance Instant Pre-Mount Loading Screen (Prevents any blank/white flash) -->
+      <div id="neuromod-boot-loader" style="position:fixed;inset:0;background:#050408;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding-bottom:60px;font-family:'Orbitron','Cascadia Code','Segoe UI',monospace;color:#10b981;z-index:999999;overflow:hidden;">
+        <img id="neuromod-splash-img"
+             src="./neuromod-splash.jpg"
+             onerror="this.style.display='none'"
+             alt="NEUROMOD Splash"
+             style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;opacity:0.85;pointer-events:none;" />
+        <!-- Subtle radial glow overlay to highlight neon green/cyan graphics -->
+        <div style="position:absolute;inset:0;background:radial-gradient(circle at center, rgba(5,4,8,0.2) 0%, rgba(5,4,8,0.85) 75%, #050408 100%);pointer-events:none;z-index:1;"></div>
+
+        <!-- Interactive Loader Box -->
+        <div style="position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;background:rgba(5,4,8,0.7);backdrop-filter:blur(8px);padding:20px 40px;border-radius:16px;border:1px solid rgba(16,185,129,0.3);box-shadow:0 10px 40px rgba(0,0,0,0.8);">
+          <div style="position:relative;width:50px;height:50px;margin-bottom:16px;">
+            <div style="position:absolute;inset:0;border:3px solid rgba(168,85,247,0.2);border-top:3px solid #10b981;border-radius:50%;animation:spin 1s linear infinite;"></div>
+            <div style="position:absolute;inset:6px;border:2px dashed #a855f7;border-radius:50%;animation:spinRev 1.5s linear infinite;"></div>
+            <div style="position:absolute;inset:16px;background:#10b981;border-radius:50%;box-shadow:0 0 15px #10b981;"></div>
+          </div>
+          <div style="font-size:18px;font-weight:900;letter-spacing:0.25em;background:linear-gradient(90deg,#10b981,#a855f7,#00ffff);-webkit-background-clip:text;-webkit-text-fill-color:transparent;text-transform:uppercase;">
+            NEUROMOD DAW
+          </div>
+          <div style="margin-top:8px;font-size:11px;font-family:monospace;color:#9ca3af;letter-spacing:0.1em;">
+            INITIALIZING MODULAR AUDIO ENGINE & SYNTHS...
+          </div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

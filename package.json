@@ -1,0 +1,44 @@
+{
+  "name": "dsgnrg-dnb-midi-composer",
+  "version": "1.0.0",
+  "description": "JUCE-based DNB MIDI Composer with React frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cd Frontend/Web && npm run dev",
+    "build": "cd Frontend/Web && npm run build",
+    "preview": "cd Frontend/Web && npm run preview",
+    "install-frontend": "cd Frontend/Web && npm install",
+    "setup": "npm run install-frontend",
+    "start": "npm run dev",
+    "test": "cd Frontend/Web && npm test",
+    "lint": "cd Frontend/Web && npm run lint",
+    "type-check": "cd Frontend/Web && npx tsc --noEmit"
+  },
+  "workspaces": [
+    "Frontend/Web"
+  ],
+  "devDependencies": {
+    "concurrently": "^8.2.2"
+  },
+  "engines": {
+    "node": ">=18.0.0",
+    "npm": ">=9.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/your-username/dsgnrg-dnb-midi-composer.git"
+  },
+  "keywords": [
+    "juce",
+    "midi",
+    "dnb",
+    "drum-and-bass",
+    "music",
+    "composer",
+    "react",
+    "typescript"
+  ],
+  "author": "DSGNRG",
+  "license": "MIT"
+}

@@ -1,0 +1,56 @@
+# Antigravity Ignore — Keep agent context slim and token usage low
+# Tailored for NeuroMod (JUCE 8 C++17 + React/Vite + MCP)
+
+# Version control & caches
+.git/
+.vite/
+**/.vite/
+.cache/
+**/.cache/
+
+# Dependencies & lockfiles
+node_modules/
+**/node_modules/
+package-lock.json
+**/package-lock.json
+
+# Vendored upstream libraries (read-only, massive token footprint)
+JUCE/
+third_party/tracktion_engine/
+
+# Build outputs & compiled artifacts
+build/
+**/build/
+dist/
+**/dist/
+*.obj
+*.o
+*.pdb
+*.ilk
+*.lib
+*.exp
+*.dll
+*.exe
+*.vst3
+*.so
+*.dylib
+*.a
+
+# Audio exports, stems, plugins, and ML models
+exports/
+real_stems/
+test_stems_*/
+NeuroMod_VST3_plugins/
+Models/
+*.wav
+*.flac
+*.mp3
+*.ogg
+*.aiff
+*.mid
+*.midi
+
+# Logs & temporary files
+*.log
+*.tmp
+*.bak

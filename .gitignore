@@ -1,0 +1,129 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Build directories
+build/
+build_*/
+Build/
+Builds/
+cmake-build-*/
+**/build*/
+**/Build*/
+**/Release/
+**/Debug/
+**/*artefacts/
+
+# CMake
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+*.cmake
+
+# Visual Studio
+.vs/
+*.vcxproj.user
+*.sln
+*.vcxproj
+*.vcxproj.filters
+
+# Xcode
+*.xcodeproj/
+*.xcworkspace/
+
+# JUCE
+JuceLibraryCode/
+*.jucer
+
+# Plugin builds & compiled binaries
+*.vst3
+*.component
+*.app
+*.aax
+*.exe
+*.dll
+*.dylib
+*.so
+*.lib
+*.a
+*.o
+*.obj
+*.exp
+*.pdb
+*.ilk
+*.res
+*.tlog
+*.recipe
+
+# Large temporary audio test files & bounces
+real_bounce.wav
+test_bounce*.wav
+test_challenger_bounce.wav
+real_stems/
+test_stems_*/
+*.wav
+*.flac
+*.aiff
+
+# Secrets & environment files
+.env
+.env.*
+*.pem
+*.key
+
+# Temporary files
+*.tmp
+*.temp
+*~
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Python
+*.pyc
+*.pyo
+*.pyd
+__pycache__/
+.Python
+env/
+venv/
+.venv/
+
+# Models and data
+*.model
+*.h5
+*.pkl
+*.dat
+
+# Logs
+*.log
+log/
+
+# Documentation
+docs/build/
+
+# Testing
+test_results/
+coverage/
+node_modules
+
+# Vite build cache
+.vite/
+dist/

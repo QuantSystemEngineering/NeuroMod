@@ -1,0 +1,49 @@
+{
+  "name": "neuromod-daw",
+  "version": "2.0.0",
+  "description": "NeuroMod: AI Modular Electronic & DNB DAW Web Console",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build && node scripts/sync-dist.cjs",
+    "preview": "vite preview",
+    "start": "npm run dev",
+    "test": "vitest",
+    "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "lucide-react": "^0.279.0",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "tailwindcss": "^3.3.3",
+    "tone": "^15.1.22"
+  },
+  "devDependencies": {
+    "@types/react": "^18.2.15",
+    "@types/react-dom": "^18.2.7",
+    "@typescript-eslint/eslint-plugin": "^6.0.0",
+    "@typescript-eslint/parser": "^6.0.0",
+    "@vitejs/plugin-react": "^4.0.3",
+    "autoprefixer": "^10.4.15",
+    "eslint": "^8.45.0",
+    "eslint-plugin-react-hooks": "^4.6.0",
+    "eslint-plugin-react-refresh": "^0.4.3",
+    "postcss": "^8.4.29",
+    "typescript": "^5.0.2",
+    "vite": "^4.4.5",
+    "vitest": "^0.34.4"
+  },
+  "keywords": [
+    "dnb",
+    "midi",
+    "composer",
+    "music",
+    "ai",
+    "reaper",
+    "daw"
+  ],
+  "author": "DSGNRG",
+  "license": "GPL-3.0"
+}

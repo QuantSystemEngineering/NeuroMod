@@ -1,0 +1,6 @@
+# Vendored third-party framework & build outputs (never refactor or lint)
+JUCE/
+build/
+**/dist/
+**/node_modules/
+exports/

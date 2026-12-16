@@ -1,0 +1,148 @@
+{
+  "modulesConfig": {
+    "core": {
+      "moduleManager": {
+        "maxModules": 50,
+        "eventQueueSize": 1000,
+        "performanceMonitoring": true,
+        "debugMode": false
+      }
+    },
+    "modules": {
+      "composer": {
+        "id": "composer",
+        "name": "Composition Engine",
+        "enabled": true,
+        "autoInit": true,
+        "config": {
+          "defaultTempo": 140,
+          "defaultComplexity": 0.5,
+          "defaultKey": 0,
+          "defaultScale": "major",
+          "defaultGenre": "dnb",
+          "maxPatterns": 100,
+          "patternLength": 4
+        }
+      },
+      "ai": {
+        "id": "ai",
+        "name": "AI Engine",
+        "enabled": true,
+        "autoInit": false,
+        "dependencies": [],
+        "config": {
+          "modelPath": "./models/",
+          "useWebWorkers": true,
+          "maxConcurrentRequests": 3,
+          "cacheSize": 50,
+          "defaultModels": [
+            "melody_generator_v1"
+          ]
+        }
+      },
+      "reaper": {
+        "id": "reaper",
+        "name": "Reaper Integration",
+        "enabled": true,
+        "autoInit": false,
+        "dependencies": [],
+        "config": {
+          "host": "127.0.0.1",
+          "port": 8080,
+          "timeout": 5000,
+          "autoConnect": false,
+          "targetTrack": 1,
+          "midiChannel": 1
+        }
+      },
+      "ui": {
+        "id": "ui",
+        "name": "User Interface",
+        "enabled": true,
+        "autoInit": true,
+        "dependencies": ["composer"],
+        "config": {
+          "theme": "dark",
+          "width": 800,
+          "height": 600,
+          "showAdvancedControls": false,
+          "refreshRate": 60,
+          "enableAnimations": true
+        }
+      }
+    }
+  },
+  "frontend": {
+    "modules": {
+      "composition": {
+        "id": "composition",
+        "name": "Composition Module",
+        "enabled": true,
+        "autoInit": true,
+        "config": {
+          "maxPatterns": 50,
+          "autoSave": true,
+          "saveInterval": 30000,
+          "defaultSettings": {
+            "tempo": 140,
+            "key": 0,
+            "scale": "major",
+            "genre": "dnb",
+            "complexity": 0.5
+          }
+        }
+      },
+      "ai": {
+        "id": "ai",
+        "name": "AI Module",
+        "enabled": true,
+        "autoInit": false,
+        "config": {
+          "enableWebWorkers": true,
+          "maxRequests": 5,
+          "requestTimeout": 30000,
+          "modelPreloading": false,
+          "cacheResults": true
+        }
+      },
+      "daw": {
+        "id": "daw",
+        "name": "DAW Integration",
+        "enabled": true,
+        "autoInit": false,
+        "config": {
+          "protocol": "websocket",
+          "reconnectAttempts": 3,
+          "reconnectDelay": 2000,
+          "heartbeatInterval": 5000
+        }
+      }
+    }
+  },
+  "development": {
+    "debugging": {
+      "enableModuleLogging": true,
+      "enableEventLogging": true,
+      "enablePerformanceLogging": false,
+      "logLevel": "info"
+    },
+    "hotReload": {
+      "enabled": true,
+      "watchModules": true,
+      "reloadDelay": 500
+    }
+  },
+  "production": {
+    "optimization": {
+      "enableTreeShaking": true,
+      "enableCodeSplitting": true,
+      "enableLazyLoading": true,
+      "minifyModules": true
+    },
+    "performance": {
+      "maxMemoryUsage": "512MB",
+      "gcInterval": 30000,
+      "enableProfiling": false
+    }
+  }
+}
