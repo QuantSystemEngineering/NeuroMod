@@ -160,3 +160,5 @@ NeuroMod GDAW will always strive to be:
 • generative by collaboration, never by replacement
 We are not building a machine to make music for you.
 We are building a living instrument to help you discover music that has never been heard before.
+
+*by Den Raiden aka Dancing Shadow 88888888
