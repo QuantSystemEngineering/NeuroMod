@@ -1,3 +1,5 @@
+NEUROMOD MANIFESTO
+
 SOUND SHOULD BE ALIVE, NOT FROZEN ON A GRID
 
 Creative tools shape the music we imagine.
