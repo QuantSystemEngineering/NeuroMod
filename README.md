@@ -89,7 +89,9 @@ Start at **[docs/KNOWLEDGEBASE.md](docs/KNOWLEDGEBASE.md)** or jump directly to 
   - [Engineering, Build, IPC & Verification Pipelines](docs/workflows/ENGINEERING_PIPELINES.md)
 
  ---
- 
+
+MANIFESTO:
+
 SOUND SHOULD BE ALIVE, NOT FROZEN ON A GRID
 
 Creative tools shape the music we imagine.
