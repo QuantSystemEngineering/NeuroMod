@@ -1,7 +1,6 @@
 # NeuroMod (DSGNRG DNB GDAW - Generative Digital Audio Workstation)
 
-<img width="2048" height="1143" alt="image" src="https://github.com/user-attachments/assets/e91dab62-0795-4aaf-a993-ad7da0d09199" />
-
+<img width="1376" height="768" alt="image" src="https://github.com/user-attachments/assets/a046476e-e7f3-4213-ad06-0e0ca7b5bf43" />
 
 **NeuroMod** is a hybrid C++17 (JUCE 8) & React/TypeScript Drum & Bass Digital Audio Workstation, VST3/AU plugin, and Headless CLI/Daemon engine. It pairs a zero-allocation, real-time C++ DSP audio engine (native synths, spectral break slicer, per-track VST3 hosting, audio tracks, lock-free recording, and fast-bounce stem rendering) with an embedded WebView2 React UI featuring NeuroMod-style arranger clips, NeuroMod harmonic vectors, a Hex Tracker, and AI orchestration.
 
@@ -167,3 +166,5 @@ We are not building a machine to make music for you.
 We are building a living instrument to help you discover music that has never been heard before.
 
 *by Den Raiden aka Dancing Shadow 88888888
+
+<img width="2048" height="1143" alt="image" src="https://github.com/user-attachments/assets/e91dab62-0795-4aaf-a993-ad7da0d09199" />
