@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Sliders, X, Plus } from 'lucide-react';
+import { Sliders, Plus } from 'lucide-react';
 import { MidiAutomationKind } from '../types/AutomationTypes';
 import { formatMidiParameterId, formatMidiParameterLabel } from '../core/AutomationEngine';
+import { DetachableModalFrame } from './windows/DetachableModalFrame';
 
 interface AddMidiAutomationModalProps {
   isOpen: boolean;
@@ -42,27 +43,22 @@ export const AddMidiAutomationModal: React.FC<AddMidiAutomationModalProps> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 backdrop-blur-sm"
-      onClick={onClose}
+    <DetachableModalFrame
+      id="add-midi-automation"
+      title="Add MIDI Automation Lane"
+      icon="🎚️"
+      isOpen={isOpen}
+      onClose={onClose}
+      defaultWidth={420}
+      defaultHeight={460}
+      zIndex={9750}
     >
-      <div
-        className="w-[380px] rounded-lg border border-cyan-500/40 bg-[#121521] shadow-2xl shadow-cyan-950/50 p-4 text-gray-200"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between pb-3 border-b border-white/10">
-          <div className="flex items-center space-x-2">
-            <Sliders className="w-4 h-4 text-cyan-400" />
-            <h3 className="text-xs font-bold tracking-wider uppercase text-cyan-300">
-              Add MIDI Automation Lane
-            </h3>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1 rounded hover:bg-white/10 text-gray-400 hover:text-white transition"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+      <div className="p-4 text-gray-200 bg-[#121521] h-full">
+        <div className="flex items-center space-x-2 pb-2 border-b border-white/10">
+          <Sliders className="w-4 h-4 text-cyan-400" />
+          <h3 className="text-xs font-bold tracking-wider uppercase text-cyan-300">
+            Configure MIDI Automation Target
+          </h3>
         </div>
 
         <div className="mt-3 space-y-3 text-xs">
@@ -177,6 +173,6 @@ export const AddMidiAutomationModal: React.FC<AddMidiAutomationModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </DetachableModalFrame>
   );
 };

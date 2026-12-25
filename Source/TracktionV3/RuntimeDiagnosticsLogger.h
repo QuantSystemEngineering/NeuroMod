@@ -3,7 +3,10 @@
 #include <JuceHeader.h>
 #include <array>
 #include <atomic>
+#include <cstdio>
+#include <cstdlib>
 #include <deque>
+#include <fstream>
 #include <mutex>
 
 namespace NeuroModV3
@@ -77,12 +80,37 @@ public:
             logFile,
             "=== NeuroMod v3 Runtime Diagnostics Session ===",
             4 * 1024 * 1024);
+
+        // Workspace daw_debug.log mirror for live Antigravity agent monitoring
+        juce::String mirrorPath;
+        if (const char* envPath = std::getenv("NEUROMOD_RUNTIME_LOG"))
+            mirrorPath = juce::String::fromUTF8(envPath).trim();
+        else
+            mirrorPath = juce::File::getCurrentWorkingDirectory().getChildFile("daw_debug.log").getFullPathName();
+
+        if (mirrorPath.isNotEmpty())
+        {
+            runtimeLogFile = juce::File(mirrorPath);
+            runtimeLogStream.open(runtimeLogFile.getFullPathName().toStdString(), std::ios::out | std::ios::app);
+            if (runtimeLogStream.is_open())
+            {
+                runtimeLogStream << "\n=== NeuroMod v3 Live Runtime Log Started ("
+                                 << juce::Time::getCurrentTime().toString(true, true, true, true).toStdString()
+                                 << ") ===\n";
+                runtimeLogStream.flush();
+            }
+        }
     }
 
     void shutdown()
     {
         drainRtEvents();
         const std::lock_guard<std::mutex> lock(logMutex);
+        if (runtimeLogStream.is_open())
+        {
+            runtimeLogStream.flush();
+            runtimeLogStream.close();
+        }
         fileLogger.reset();
     }
 
@@ -146,6 +174,16 @@ public:
 
         if (fileLogger != nullptr)
             fileLogger->logMessage(formatted);
+
+        // Unbuffered workspace runtime.log + stderr flush for live Antigravity background monitoring
+        const std::string utf8 = formatted.toStdString();
+        if (runtimeLogStream.is_open())
+        {
+            runtimeLogStream << utf8 << '\n';
+            runtimeLogStream.flush();
+        }
+        std::fprintf(stderr, "%s\n", utf8.c_str());
+        std::fflush(stderr);
 
         DBG(formatted);
     }
@@ -257,6 +295,8 @@ private:
     mutable std::mutex logMutex;
     std::unique_ptr<juce::FileLogger> fileLogger;
     juce::File logFile;
+    juce::File runtimeLogFile;
+    std::ofstream runtimeLogStream;
     std::deque<DiagnosticLogEntry> history;
     uint64_t nextSeq{0};
 };

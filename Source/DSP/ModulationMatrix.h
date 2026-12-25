@@ -14,16 +14,24 @@ namespace DSGNRG::DSP
 {
 
 /**
- * Modulation sources available in DSGNRG DNB Engine (17 Sources).
+ * Modulation sources available in NeuroMod GDAW Engine (25 Sources, aligned with ModulationMatrixTypes.ts).
  */
 enum class ModSource : uint8_t
 {
     None = 0,
     LFO1, LFO2, LFO3, LFO4,           // LFO Oscillators (1..4)
-    MSEG1, MSEG2,                     // Multi-Segment Envelope Generators (1..2)
-    EnvFollower1, EnvFollower2,       // Audio / Stem Envelope Followers (1..2)
-    Macro1, Macro2, Macro3, Macro4,   // DAW Automatable Macros (1..8)
+    MSEG1, MSEG2,                     // Multi-Segment Envelope Generators (5..6)
+    EnvFollower1, EnvFollower2,       // Audio / Stem Envelope Followers (7..8)
+    Macro1, Macro2, Macro3, Macro4,   // DAW Automatable Macros (9..16)
     Macro5, Macro6, Macro7, Macro8,
+    HarmonicTension,                  // 17: INNOV-006 Harmonic Tension
+    ArrangementEnergy,                // 18: INNOV-006 Arrangement Energy
+    AudioTrackEnv,                    // 19: INNOV-006 Audio Track Env Follower
+    ChaosLorenz,                      // 20: GDAW-001 Lorenz Chaotic Attractor
+    ChaosRossler,                     // 21: GDAW-001 Rössler Chaotic Attractor
+    ChaosHenon,                       // 22: GDAW-001 Hénon Chaotic Map
+    AudioRateSub,                     // 23: GDAW-001 Audio-Rate Sub Bus Tap
+    AudioRateReese,                   // 24: GDAW-001 Audio-Rate Reese Bus Tap
     Count
 };
 
@@ -196,6 +204,32 @@ public:
         if (idx > 0 && idx < kNumSources)
             return sourceValues[idx].load(std::memory_order_relaxed);
         return 0.0f;
+    }
+
+    /**
+     * GDAW-001: Zero-alloc audio-rate bus tap. Captures signed peak-weighted signal
+     * from an audio bus (e.g. Sub / Reese) into an audio-rate ModSource in [-1, +1].
+     */
+    void pushAudioRateTap(ModSource src, const float* samples, int numSamples) noexcept
+    {
+        if (samples == nullptr || numSamples <= 0)
+            return;
+        float maxAbs = 0.0f;
+        float signedPeak = 0.0f;
+        // Stride by 4 for low-cost peak capture while retaining waveform polarity
+        for (int i = 0; i < numSamples; i += 4)
+        {
+            const float s = samples[i];
+            const float a = std::abs(s);
+            if (a > maxAbs)
+            {
+                maxAbs = a;
+                signedPeak = s;
+            }
+        }
+        if (!std::isfinite(signedPeak))
+            signedPeak = 0.0f;
+        setSourceValue(src, std::clamp(signedPeak, -1.0f, 1.0f));
     }
 
     /**

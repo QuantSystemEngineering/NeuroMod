@@ -9,6 +9,8 @@
 #include "../../Modules/Synth/DrumSamplerVoice.h"
 #include "../../DSP/LiveLooperEngine.h"
 #include "../../DSP/ChannelStripEq.h"
+#include "BreakSlicerTracktionPlugin.h"
+#include "MackieBusTracktionPlugin.h"
 
 namespace NeuroModV3::Plugins
 {
@@ -28,6 +30,8 @@ struct AntiClickSynthStage
     bool wasPlaying{false};
     bool hardKillPending{false};
     uint32_t midiTraceCounter{0};
+    AuditionMidiFifo auditionFifo;
+    std::atomic<int> auditionHoldBlocks{0};
 
     void prepare(double sr) noexcept
     {
@@ -35,6 +39,14 @@ struct AntiClickSynthStage
         transportGain = 0.0f;
         wasPlaying = false;
         hardKillPending = false;
+        auditionHoldBlocks.store(0, std::memory_order_relaxed);
+    }
+
+    void pushAuditionNote(bool isNoteOn, int channel, int note, float velocity01) noexcept
+    {
+        auditionFifo.push(isNoteOn, channel, note, velocity01);
+        if (isNoteOn)
+            auditionHoldBlocks.store(96, std::memory_order_relaxed);
     }
 
     void requestSmoothStop(juce::Synthesiser& synth) noexcept
@@ -45,8 +57,15 @@ struct AntiClickSynthStage
 
     void processAndGuard(juce::Synthesiser& synth,
                          juce::MidiBuffer& scratchMidi,
-                         const te::PluginRenderContext& fc) noexcept
+                         const te::PluginRenderContext& fc,
+                         int forceChannel = 0) noexcept
     {
+        const int auditionEvents = auditionFifo.drainToMidiBuffer(scratchMidi, forceChannel);
+        int hold = auditionHoldBlocks.load(std::memory_order_relaxed);
+        if (hold > 0)
+            auditionHoldBlocks.store(hold - 1, std::memory_order_relaxed);
+        const bool auditionActive = (auditionEvents > 0 || hold > 0);
+
         if (wasPlaying && !fc.isPlaying)
         {
             synth.allNotesOff(0, true);
@@ -81,7 +100,7 @@ struct AntiClickSynthStage
             }
         }
 
-        const bool targetActive = fc.isPlaying && !hardKillPending;
+        const bool targetActive = (fc.isPlaying && !hardKillPending) || auditionActive;
         const float targetGain = targetActive ? 1.0f : 0.0f;
 
         // Skip rendering if completely silent and stopped
@@ -115,9 +134,15 @@ struct AntiClickSynthStage
             {
                 float s = fc.destBuffer->getSample(ch, start + i) * transportGain;
                 if (!std::isfinite(s)) s = 0.0f;
-                // Gentle soft-clip knee above 0.92 to prevent digital overs/clicks
-                if (std::abs(s) > 0.92f)
-                    s = 0.92f * std::tanh(s / 0.92f);
+                // Continuous C1 soft-knee clipper above 0.85 (ceiling 0.98, exact value + slope continuity -> zero crackle)
+                const float absS = std::abs(s);
+                if (absS > 0.85f)
+                {
+                    constexpr float knee = 0.85f;
+                    constexpr float headroom = 0.13f;
+                    const float shaped = knee + headroom * std::tanh((absS - knee) / headroom);
+                    s = (s >= 0.0f) ? shaped : -shaped;
+                }
                 fc.destBuffer->setSample(ch, start + i, s);
             }
         }
@@ -143,14 +168,29 @@ public:
         decayParam = addParam("decay", "Decay", { 0.05f, 4.0f });
         driveParam = addParam("drive", "Drive", { 0.0f, 1.0f });
         glideParam = addParam("glide", "Glide", { 0.0f, 0.25f });
+        punchParam = addParam("punch", "Pitch Punch", { 0.0f, 48.0f });
+        pitchDecayParam = addParam("pitchDecay", "Pitch Decay", { 0.005f, 0.35f });
+        snapParam = addParam("snap", "Snap", { 0.0f, 1.0f });
+        subLevelParam = addParam("subLevel", "Sub Level", { 0.0f, 1.5f });
+        tuneParam = addParam("tune", "Tune Semi", { -12.0f, 12.0f });
 
         decayValue.referTo(state, juce::Identifier("decay"), um, 0.85f);
         driveValue.referTo(state, juce::Identifier("drive"), um, 0.25f);
         glideValue.referTo(state, juce::Identifier("glide"), um, 0.03f);
+        punchValue.referTo(state, juce::Identifier("punch"), um, 24.0f);
+        pitchDecayValue.referTo(state, juce::Identifier("pitchDecay"), um, 0.045f);
+        snapValue.referTo(state, juce::Identifier("snap"), um, 0.35f);
+        subLevelValue.referTo(state, juce::Identifier("subLevel"), um, 1.0f);
+        tuneValue.referTo(state, juce::Identifier("tune"), um, 0.0f);
 
         decayParam->attachToCurrentValue(decayValue);
         driveParam->attachToCurrentValue(driveValue);
         glideParam->attachToCurrentValue(glideValue);
+        punchParam->attachToCurrentValue(punchValue);
+        pitchDecayParam->attachToCurrentValue(pitchDecayValue);
+        snapParam->attachToCurrentValue(snapValue);
+        subLevelParam->attachToCurrentValue(subLevelValue);
+        tuneParam->attachToCurrentValue(tuneValue);
     }
 
     ~SubLock808TracktionPlugin() override { notifyListenersOfDeletion(); }
@@ -189,6 +229,7 @@ public:
 
     void deinitialise() override { synth.allNotesOff(0, false); }
     void reset() override { antiClick.requestSmoothStop(synth); }
+    void pushAuditionNote(bool isNoteOn, int note, float vel01) noexcept { antiClick.pushAuditionNote(isNoteOn, 1, note, vel01); }
 
     void applyToBuffer(const te::PluginRenderContext& fc) override
     {
@@ -198,11 +239,17 @@ public:
         p.decaySec = decayParam->getCurrentValue();
         p.harmonicDrive = driveParam->getCurrentValue();
         p.glideSec = glideParam->getCurrentValue();
+        p.punchSemi = punchParam->getCurrentValue();
+        p.pitchDropCents = p.punchSemi;
+        p.pitchDecaySec = pitchDecayParam->getCurrentValue();
+        p.snap = snapParam->getCurrentValue();
+        p.subLevel = subLevelParam->getCurrentValue();
+        p.tuneSemi = tuneParam->getCurrentValue();
         for (auto* v : voices)
             if (v != nullptr) v->setParameters(p);
 
         scratchMidi.clear();
-        if (fc.bufferForMidiMessages != nullptr)
+        if (fc.isPlaying && fc.bufferForMidiMessages != nullptr)
         {
             for (const auto& m : *fc.bufferForMidiMessages)
             {
@@ -211,7 +258,7 @@ public:
                 scratchMidi.addEvent(msg, static_cast<int>(m.getTimeStamp() * sampleRate));
             }
         }
-        antiClick.processAndGuard(synth, scratchMidi, fc);
+        antiClick.processAndGuard(synth, scratchMidi, fc, 1);
     }
 
 private:
@@ -219,8 +266,8 @@ private:
     std::array<DSGNRG::Synth::SubLock808Voice*, 4> voices{};
     juce::MidiBuffer scratchMidi;
     AntiClickSynthStage antiClick;
-    te::AutomatableParameter::Ptr decayParam, driveParam, glideParam;
-    juce::CachedValue<float> decayValue, driveValue, glideValue;
+    te::AutomatableParameter::Ptr decayParam, driveParam, glideParam, punchParam, pitchDecayParam, snapParam, subLevelParam, tuneParam;
+    juce::CachedValue<float> decayValue, driveValue, glideValue, punchValue, pitchDecayValue, snapValue, subLevelValue, tuneValue;
 };
 
 inline const char* SubLock808TracktionPlugin::xmlTypeName = "neuromod_sublock808";
@@ -237,14 +284,38 @@ public:
         cutoffParam = addParam("cutoff", "Cutoff Hz", { 60.0f, 16000.0f });
         detuneParam = addParam("detune", "Detune", { 0.0f, 1.0f });
         driveParam  = addParam("drive", "Drive", { 0.0f, 1.0f });
+        resParam    = addParam("resonance", "Resonance", { 0.5f, 10.0f });
+        subMixParam = addParam("subMix", "Sub Mix", { 0.0f, 1.0f });
+        spreadParam = addParam("spread", "Spread", { 0.0f, 1.0f });
+        morphParam  = addParam("morph", "Formant Morph", { 0.0f, 1.0f });
+        foldDriveParam = addParam("foldDrive", "Wavefold Drive", { 1.0f, 8.0f });
+        foldMorphParam = addParam("foldMorph", "Wavefold Morph", { 0.0f, 1.0f });
+        formantXParam  = addParam("formantX", "Formant X", { 0.0f, 1.0f });
+        formantYParam  = addParam("formantY", "Formant Y", { 0.0f, 1.0f });
 
         cutoffValue.referTo(state, juce::Identifier("cutoff"), um, 1200.0f);
         detuneValue.referTo(state, juce::Identifier("detune"), um, 0.35f);
         driveValue.referTo(state, juce::Identifier("drive"), um, 0.4f);
+        resValue.referTo(state, juce::Identifier("resonance"), um, 3.5f);
+        subMixValue.referTo(state, juce::Identifier("subMix"), um, 0.5f);
+        spreadValue.referTo(state, juce::Identifier("spread"), um, 0.75f);
+        morphValue.referTo(state, juce::Identifier("morph"), um, 0.5f);
+        foldDriveValue.referTo(state, juce::Identifier("foldDrive"), um, 1.0f);
+        foldMorphValue.referTo(state, juce::Identifier("foldMorph"), um, 0.0f);
+        formantXValue.referTo(state, juce::Identifier("formantX"), um, 0.5f);
+        formantYValue.referTo(state, juce::Identifier("formantY"), um, 0.5f);
 
         cutoffParam->attachToCurrentValue(cutoffValue);
         detuneParam->attachToCurrentValue(detuneValue);
         driveParam->attachToCurrentValue(driveValue);
+        resParam->attachToCurrentValue(resValue);
+        subMixParam->attachToCurrentValue(subMixValue);
+        spreadParam->attachToCurrentValue(spreadValue);
+        morphParam->attachToCurrentValue(morphValue);
+        foldDriveParam->attachToCurrentValue(foldDriveValue);
+        foldMorphParam->attachToCurrentValue(foldMorphValue);
+        formantXParam->attachToCurrentValue(formantXValue);
+        formantYParam->attachToCurrentValue(formantYValue);
     }
 
     ~NeuroReeseTracktionPlugin() override { notifyListenersOfDeletion(); }
@@ -283,6 +354,7 @@ public:
 
     void deinitialise() override { synth.allNotesOff(0, false); }
     void reset() override { antiClick.requestSmoothStop(synth); }
+    void pushAuditionNote(bool isNoteOn, int note, float vel01) noexcept { antiClick.pushAuditionNote(isNoteOn, 2, note, vel01); }
 
     void applyToBuffer(const te::PluginRenderContext& fc) override
     {
@@ -292,11 +364,19 @@ public:
         p.cutoffHz = cutoffParam->getCurrentValue();
         p.detuneCents = detuneParam->getCurrentValue() * 50.0f;
         p.drive = 1.0f + driveParam->getCurrentValue() * 4.0f;
+        p.resonance = resParam->getCurrentValue();
+        p.subMix = subMixParam->getCurrentValue();
+        p.spread = spreadParam->getCurrentValue();
+        p.morph = morphParam->getCurrentValue();
+        p.foldDrive = foldDriveParam->getCurrentValue();
+        p.foldMorph = foldMorphParam->getCurrentValue();
+        p.formantX = formantXParam->getCurrentValue();
+        p.formantY = formantYParam->getCurrentValue();
         for (auto* v : voices)
             if (v != nullptr) v->setParameters(p);
 
         scratchMidi.clear();
-        if (fc.bufferForMidiMessages != nullptr)
+        if (fc.isPlaying && fc.bufferForMidiMessages != nullptr)
         {
             for (const auto& m : *fc.bufferForMidiMessages)
             {
@@ -305,7 +385,7 @@ public:
                 scratchMidi.addEvent(msg, static_cast<int>(m.getTimeStamp() * sampleRate));
             }
         }
-        antiClick.processAndGuard(synth, scratchMidi, fc);
+        antiClick.processAndGuard(synth, scratchMidi, fc, 2);
     }
 
 private:
@@ -313,8 +393,8 @@ private:
     std::array<DSGNRG::Synth::NeuroReeseVoice*, 4> voices{};
     juce::MidiBuffer scratchMidi;
     AntiClickSynthStage antiClick;
-    te::AutomatableParameter::Ptr cutoffParam, detuneParam, driveParam;
-    juce::CachedValue<float> cutoffValue, detuneValue, driveValue;
+    te::AutomatableParameter::Ptr cutoffParam, detuneParam, driveParam, resParam, subMixParam, spreadParam, morphParam, foldDriveParam, foldMorphParam, formantXParam, formantYParam;
+    juce::CachedValue<float> cutoffValue, detuneValue, driveValue, resValue, subMixValue, spreadValue, morphValue, foldDriveValue, foldMorphValue, formantXValue, formantYValue;
 };
 
 inline const char* NeuroReeseTracktionPlugin::xmlTypeName = "neuromod_neuroreese";
@@ -325,7 +405,30 @@ inline const char* NeuroReeseTracktionPlugin::xmlTypeName = "neuromod_neuroreese
 class LiquidVerveTracktionPlugin : public te::Plugin
 {
 public:
-    LiquidVerveTracktionPlugin(te::PluginCreationInfo info) : te::Plugin(info) {}
+    LiquidVerveTracktionPlugin(te::PluginCreationInfo info) : te::Plugin(info)
+    {
+        auto um = getUndoManager();
+        cutoffParam  = addParam("cutoff", "Cutoff Hz", { 80.0f, 18000.0f });
+        resParam     = addParam("resonance", "Resonance", { 0.0f, 4.0f });
+        driveParam   = addParam("drive", "Drive", { 1.0f, 5.0f });
+        wtPosParam   = addParam("wtPos", "Wavetable Pos", { 0.0f, 1.0f });
+        attackParam  = addParam("attack", "Attack", { 0.002f, 2.0f });
+        releaseParam = addParam("release", "Release", { 0.02f, 3.0f });
+
+        cutoffValue.referTo(state, juce::Identifier("cutoff"), um, 2200.0f);
+        resValue.referTo(state, juce::Identifier("resonance"), um, 2.0f);
+        driveValue.referTo(state, juce::Identifier("drive"), um, 1.2f);
+        wtPosValue.referTo(state, juce::Identifier("wtPos"), um, 0.0f);
+        attackValue.referTo(state, juce::Identifier("attack"), um, 0.08f);
+        releaseValue.referTo(state, juce::Identifier("release"), um, 0.35f);
+
+        cutoffParam->attachToCurrentValue(cutoffValue);
+        resParam->attachToCurrentValue(resValue);
+        driveParam->attachToCurrentValue(driveValue);
+        wtPosParam->attachToCurrentValue(wtPosValue);
+        attackParam->attachToCurrentValue(attackValue);
+        releaseParam->attachToCurrentValue(releaseValue);
+    }
     ~LiquidVerveTracktionPlugin() override { notifyListenersOfDeletion(); }
 
     static const char* getPluginName() { return "NeuroMod LiquidVerve"; }
@@ -350,6 +453,7 @@ public:
         {
             auto* v = new DSGNRG::Synth::LiquidVerveVoice();
             v->prepare(spec);
+            voices[static_cast<size_t>(i)] = v;
             synth.addVoice(v);
         }
         synth.addSound(new DSGNRG::Synth::LiquidVerveSound());
@@ -360,12 +464,23 @@ public:
 
     void deinitialise() override { synth.allNotesOff(0, false); }
     void reset() override { antiClick.requestSmoothStop(synth); }
+    void pushAuditionNote(bool isNoteOn, int note, float vel01) noexcept { antiClick.pushAuditionNote(isNoteOn, 3, note, vel01); }
 
     void applyToBuffer(const te::PluginRenderContext& fc) override
     {
         if (fc.destBuffer == nullptr) return;
+        DSGNRG::Synth::LiquidVerveParams p;
+        p.cutoffHz = cutoffParam->getCurrentValue();
+        p.resonance = resParam->getCurrentValue();
+        p.drive = driveParam->getCurrentValue();
+        p.wtPos = wtPosParam->getCurrentValue();
+        p.attackSec = attackParam->getCurrentValue();
+        p.releaseSec = releaseParam->getCurrentValue();
+        for (auto* v : voices)
+            if (v != nullptr) v->setParameters(p);
+
         scratchMidi.clear();
-        if (fc.bufferForMidiMessages != nullptr)
+        if (fc.isPlaying && fc.bufferForMidiMessages != nullptr)
         {
             for (const auto& m : *fc.bufferForMidiMessages)
             {
@@ -374,13 +489,16 @@ public:
                 scratchMidi.addEvent(msg, static_cast<int>(m.getTimeStamp() * sampleRate));
             }
         }
-        antiClick.processAndGuard(synth, scratchMidi, fc);
+        antiClick.processAndGuard(synth, scratchMidi, fc, 3);
     }
 
 private:
     juce::Synthesiser synth;
+    std::array<DSGNRG::Synth::LiquidVerveVoice*, 6> voices{};
     juce::MidiBuffer scratchMidi;
     AntiClickSynthStage antiClick;
+    te::AutomatableParameter::Ptr cutoffParam, resParam, driveParam, wtPosParam, attackParam, releaseParam;
+    juce::CachedValue<float> cutoffValue, resValue, driveValue, wtPosValue, attackValue, releaseValue;
 };
 
 inline const char* LiquidVerveTracktionPlugin::xmlTypeName = "neuromod_liquidverve";
@@ -493,12 +611,13 @@ public:
 
     void deinitialise() override { synth.allNotesOff(0, false); }
     void reset() override { antiClick.requestSmoothStop(synth); }
+    void pushAuditionNote(bool isNoteOn, int note, float vel01) noexcept { antiClick.pushAuditionNote(isNoteOn, 10, note, vel01); }
 
     void applyToBuffer(const te::PluginRenderContext& fc) override
     {
         if (fc.destBuffer == nullptr) return;
         scratchMidi.clear();
-        if (fc.bufferForMidiMessages != nullptr)
+        if (fc.isPlaying && fc.bufferForMidiMessages != nullptr)
         {
             for (const auto& m : *fc.bufferForMidiMessages)
             {
@@ -507,7 +626,7 @@ public:
                 scratchMidi.addEvent(msg, static_cast<int>(m.getTimeStamp() * sampleRate));
             }
         }
-        antiClick.processAndGuard(synth, scratchMidi, fc);
+        antiClick.processAndGuard(synth, scratchMidi, fc, 10);
     }
 
 private:
@@ -588,8 +707,8 @@ public:
     void initialise(const te::PluginInitialisationInfo& info) override
     {
         sr = (info.sampleRate > 8000.0) ? info.sampleRate : 44100.0;
-        fadePhase = 0.0f;
-        targetGain.store(0.0f, std::memory_order_release);
+        fadePhase = 1.0f;
+        targetGain.store(1.0f, std::memory_order_release);
     }
 
     void deinitialise() override {}
@@ -630,9 +749,15 @@ public:
             {
                 float s = fc.destBuffer->getSample(ch, start + i) * g;
                 if (!std::isfinite(s)) s = 0.0f;
-                // True-peak soft-clip ceiling at -0.45 dBFS (0.95)
-                if (std::abs(s) > 0.85f)
-                    s = 0.94f * std::tanh(s / 0.94f);
+                // Continuous C1 soft-knee true-peak ceiling (knee 0.80 -> ceiling 0.96, zero cliff discontinuity)
+                const float absS = std::abs(s);
+                if (absS > 0.80f)
+                {
+                    constexpr float knee = 0.80f;
+                    constexpr float headroom = 0.16f;
+                    const float shaped = knee + headroom * std::tanh((absS - knee) / headroom);
+                    s = (s >= 0.0f) ? shaped : -shaped;
+                }
                 fc.destBuffer->setSample(ch, start + i, s);
                 if (ch == 0)
                 {
@@ -717,6 +842,8 @@ inline void registerNeuroModPlugins(te::Engine& engine)
     pm.createBuiltInType<NeuroReeseTracktionPlugin>();
     pm.createBuiltInType<LiquidVerveTracktionPlugin>();
     pm.createBuiltInType<DrumSamplerTracktionPlugin>();
+    pm.createBuiltInType<BreakSlicerTracktionPlugin>();
+    pm.createBuiltInType<MackieBusTracktionPlugin>();
     pm.createBuiltInType<LiveLooperTracktionPlugin>();
     pm.createBuiltInType<MasterAntiClickLimiterPlugin>();
     pm.createBuiltInType<ChannelStripEqTracktionPlugin>();

@@ -1,13 +1,60 @@
-# 📋 DSGNRG DNB MIDI VST3 - Roadmap & TODO
+# 📋 NeuroMod GDAW (DSGNRG DNB MIDI VST3) - Roadmap & TODO
 
-**Last Updated:** December 14, 2026  
-**Status:** Active Development — Pro-DAW Parity Roadmap (JUCE 8 + React)
+**Last Updated:** December 22, 2026  
+**Status:** Active Development — NeuroMod GDAW Living Instrument Scope ([Manifesto.md](./Manifesto.md) + Source Direct Sonic Craft)
 
 ---
 
-### 🎯 Prioritized Execution Queue (Dependency-Ordered, 2026-12-14)
+### 🎯 Prioritized Execution Queue (Dependency-Ordered, 2026-12-22)
 
-> **Execution Strategy:** Foundation & Data Safety (**P0**) → Daily Producer Workflow (**P1**) → Performance & Scale (**P2**) → NeuroMod Signature Innovations (**P3**) → Next-Gen Standards (**P4**). Overlapping tickets deduplicated (`HYG-001` resolved).
+> **Execution Strategy:** Foundation & Data Safety (**P0**) → Daily Producer Workflow (**P1**) → Performance & Scale (**P2**) → NeuroMod Signature Innovations (**P3**) → Next-Gen Standards (**P4**) → Studio Pro Workflow (**P5**) → **NeuroMod GDAW Manifesto & Source Direct Craft (P6 — Active Main Scope)**.
+
+#### 🧬 P6 — NeuroMod GDAW Manifesto & Source Direct Sonic Craft *(Active Main Scope)*
+37. - [x] **GDAW-001 — Chaotic Attractor & Audio-Rate Modulation Sources:** Add RT-safe chaotic ODE modulators (Lorenz / Rössler / Henon with NaN/Inf clamping) and audio-rate modulation routing inside `Source/DSP/ModulationMatrix.h`, streamed via zero-alloc binary telemetry (`telemetry_bin`) to live React scopes.
+38. - [x] **GDAW-002 — Inspectable Generative Control Plane (Seed Freeze & Rule Override):** Expose deterministic PRNG seeds (`uint64_t`), **Freeze Seed**, **Mutate %**, visible per-step probabilities/weights, and locked human-override precedence across `StemCopilotEngine`, `BreakMutator`, and `TrackGenerationModal`.
+39. - [x] **GDAW-003 — Source Direct Breakbeat Micro-Editor & Phase Camouflage:** Upgrade `BreakSlicerPro` / `SpectralBreakSlicer` with per-slice start-point offset, tight decay envelope sculpting, micro-pitch modulation, 24–32 sample anti-click onset fades, and electronic+acoustic break phase-camouflage layering.
+40. - [x] **GDAW-004 — Akai S950/S3000 Vintage Sampler Grit & Mackie Console Overdrive DSP:** Implement zero-alloc switchable 12-bit quantization + variable sample-rate aliasing (pre-LPF) on `BreakSlicerPro`/`AudioTrackEngine`, plus 4× oversampled analog console preamp overdrive on NeuroMod's 8 discrete buses (`AuxBusProcessor`).
+41. - [x] **GDAW-005 — GPLv3 Open Format & Community Extensibility Audit:** Document the open `.neuromod` / `.nmstrip.json` schemas, verify zero proprietary lock-in and full offline DSP resilience, and publish a community extension guide for custom DSP modules and modulation primitives.
+
+#### 🖥️ P7 — Native Instrument Rack, Multi-Monitor Floating Windows, MIDI Editor & Chord Trainer UX
+42. - [x] **UX-P7-001 — Unified Native Built-In Instrument Rack (All 5 C++ Engines):** Upgraded `SoundDesignPanel.tsx` into a 5-tab native instrument rack covering `NeuroReese`, `SubLock 808`, `LiquidVerve`, `DrumSampler`, and `BreakSlicer Pro` (16-slice micro-editor, Phase Camouflage HPF/Mono Fold, and Akai S950/S3000XL vintage sampler mode).
+43. - [x] **UX-P7-002 — Detachable, Floating & 2nd-Monitor OS Windows for All Popups:** Created `DetachableModalFrame.tsx` (`Modal` / draggable & resizable `Floating` / `2nd Monitor` OS Portal window) and wrapped all 9 popup modals (`TrackGenerationModal`, `BounceModal`, `StemExportModal`, `AutoMixMasterModal`, `AiMixCriticModal`, `GenreTemplateModal`, `ClipFunctionsModal`, `AiOrchestratorModal`, `VstPluginBrowserModal`).
+44. - [x] **UX-P7-003 — MIDI Editor H/V Zoom, Octave Picker & Movable Grid Timeline:** Added dynamic Horizontal/Vertical zoom sliders & `Ctrl`/`Alt`+Wheel zoom, configurable shown octaves (`1..10 Oct` + range lock), `✋ Pan` hand tool + Middle-Click grid panning, and interactive timeline scrub bar in `MidiEditorView.tsx`.
+45. - [x] **UX-P7-004 — Chord Trainer Octave Range & Dissonant Notes Toggle:** Replaced hardcoded `C4–B5` range in `MidiChordTrainerView.tsx` with dynamic Start Octave (`C1–C6`) + `1..4 Oct` span (synced across canvas, keyboard & QWERTY), plus interactive Chord selector and **Dissonant Notes ON/OFF** toggle.
+
+#### 🧭 P8 — Arranger Zoom/Pan, Synced Loop, Standard MIDI 0–127, Telemetry Cockpit & Detachable Transport
+46. - [x] **UX-P8-001 — Standard MIDI `0–127` (`C-1`–`G9`) Normalization:** Created `MidiPitchRange.ts` + `MidiPitchRange.spec.ts` and fixed octave-label & >127 overflow bugs in `MidiEditorView.tsx` and `MidiChordTrainerView.tsx`.
+47. - [x] **UX-P8-002 — MIDI Arrange Horizontal/Vertical Scale, Zoom & Movable Timeline:** Upgraded `MidiArrangeView2.tsx` with dynamic `trackHeight` vertical zoom (`44–160 px`, `Alt+Wheel`), `Ctrl+Wheel` horizontal zoom, `✋ Pan` hand tool + Middle-Click drag, and interactive bar scrub slider.
+48. - [x] **UX-P8-003 — Synced Active Loop Selection in MIDI Editor:** Subscribed `MidiEditorView.tsx` bidirectionally to `midiEngine` loop state with a translucent loop highlight band, draggable left/right loop handles, and `🔁 L` toggle synced 1:1 with `MidiArrangeView2`.
+49. - [x] **UX-P8-004 — Pro Telemetry UI/UX Cockpit:** Redesigned `TelemetryWorkspaceView.tsx` with LUFS/True-Peak header, 8-Bus Discrete Meter Bridge, FFT DNB Sub/Unmasking markers, live Chaotic Attractor & Audio-Rate Modulation strip, Freeze toggle, and `Detach / 2nd Monitor` pop-out.
+50. - [x] **UX-P8-005 — Detachable & Floating Transport Panel:** Created `DetachableTransportBar.tsx` and mounted a `🗗` detach button on `App.tsx`'s transport header for floating & 2nd-monitor transport control.
+
+#### 🎹 P9 — Universal MIDI Learn & Hardware Controller Mapping Across All Modules
+51. - [x] **MIDI-LEARN-001 — Universal `MidiLearnService` & `<MidiLearnable>` Wrapper:** Upgraded `MidiLearnService.ts` with CC + Note-On support, Global MIDI Map Mode (`Ctrl+M`), `Min`/`Max`/`Invert`/`Linear|Log|Exp` curve shaping, `Continuous|Toggle|Momentary` modes, and open `.nmmidi.json` import/export; created `MidiLearnable.tsx`.
+52. - [x] **MIDI-LEARN-002 — Lock-Free C++ JUCE MIDI CC & Note Bridge:** Added zero-alloc 64-slot SPSC `MidiLearnRingBuffer` in `PluginProcessor.{h,cpp}` drained on `WebPluginEditor::timerCallback()` before silent-frame short-circuit, forwarding hardware/host `midiCC` & `midiNote` events to WebView2.
+53. - [x] **MIDI-LEARN-003 — Global `Ctrl+M` MIDI Map Toggle & Detachable Mapping Manager:** Created `MidiMappingManagerModal.tsx` (range/curve/invert/mode editor, `.nmmidi.json` import/export, Virtual CC/Note test fader) and wired `🎹 MIDI` + `Map` buttons & `Ctrl+M` shortcut in `App.tsx`.
+54. - [x] **MIDI-LEARN-004 — App-Wide Module Wiring:** Wired `MidiLearnable` across `RotaryKnob` (all rotary controls), `SoundDesignPanel` (all 5 built-in C++ instruments + BreakSlicer Phase Camouflage), `ModulationMatrixTab` (Chaos Bank), `TrackGenerationModal`, `DnbMixer`, and `App` Transport.
+55. - [x] **MIDI-LEARN-005 — Universal MIDI Learn Verification & Full Build:** Created `MidiLearnUniversal.spec.ts`, verified with `.\harness.bat check`, compiled full build (`.\harness.bat build`), and logged in `CHANGELOG.md`.
+
+#### ✨ P10 — Intuitive Studio UI/UX Overhaul Across All Modules
+56. - [x] **UX-P10-001 — Unified Tactile Design System:** Upgraded `index.css` typography to crisp Sans/Mono hierarchy + tactile `.nm-slider` hardware styling and created `StudioSlider.tsx` (value pills, double-click reset, hover hints, automatic `MidiLearnable`).
+57. - [x] **UX-P10-002 — Ableton-Style Live Contextual Info & Shortcut Hint Bar:** Created `UiHintService.ts` + `StudioHintBar.tsx` mounted at the bottom of `App.tsx` displaying live hover descriptions and idle studio shortcuts.
+58. - [x] **UX-P10-003 — Zen Focus Mode & 4-Pillar Hover Hints:** Added `🎯` Zen Focus Mode toggle in `App.tsx` header (collapsing secondary nav for maximum workspace) and live hover hints across all 4 workflow pillars.
+59. - [x] **UX-P10-004 — Signal-Flow Breadcrumbs, Living Starter Patches & Quick-Patch Strip:** Added live Signal-Flow breadcrumbs, 1-click living starter patches (*Talking Reese*, *45Hz SubLock*, *Noir Sci-Fi Pad*, *Source Direct S950*) and `StudioSlider` upgrades in `SoundDesignPanel.tsx`, plus 1-click chaotic/audio-rate Quick-Patch buttons in `ModulationMatrixTab.tsx`.
+60. - [x] **UX-P10-005 — P10 Verification, Build + Sync & Changelog:** Created `StudioUxSystem.spec.ts`, verified with ESLint/TypeScript/Vitest, built & synced `dist/`, and logged in `CHANGELOG.md`.
+
+#### 🔧 P11 — Play/Pause Stability, Performance Optimization & Architecture Refactoring (Phases A–C)
+61. - [x] **AUDIO-FIX-001/002 — C++ Rapid Pause→Play Race & Standalone Host-Transport Guard:** Cleared `panicRequested` on `requestTransportFadeIn()`, aborted in-flight `FadingOut` cleanly on resume in `PluginProcessor.cpp`, and isolated Standalone from `useHostTransport`.
+62. - [x] **AUDIO-FIX-003/004 — `MidiEngine` Resume Seek, Native Sync Flush & Regression Tests:** Seeked `Tone.Transport.seconds` explicitly on resume, flushed `syncArrangeGridToNative` before `setTransportState(true)`, and added `MidiEnginePlayPause.spec.ts`.
+63. - [x] **PERF-P11-001/002/003 — DSP Silence Fast-Path, Visibility-Gated RAFs & Telemetry 8-Bus Peaks:** Added `AUX 1` silence fast-path in `AuxBusProcessor.h`, `document.hidden` guards in canvas/poll loops, and wired live `telemetryService` 8-bus peaks into `TelemetryWorkspaceView.tsx`.
+64. - [x] **REFACTOR-P11-001/002 — Unified `InstrumentParamSchema.ts` & `ArrangerZoomPanBar.tsx`:** Replaced duplicate SubLock 808 & LiquidVerve slider JSX with schema-driven `<StudioSlider>` controls (all auto-MIDI-learnable + double-click reset) and extracted `ArrangerZoomPanBar.tsx` out of `MidiArrangeView2.tsx`.
+
+#### 🏛️ P12 — Strict 3-Layer Headless DAW Architecture (ValueTree + Shadow-Copy + 4s Audio Contract)
+65. - [x] **ARCH-P12-001 — Layer 1 Headless `ProjectDocument` (`juce::ValueTree` + `juce::UndoManager`):** Created `Source/Core/ProjectDocument.h` (zero GUI headers) as the single source of truth for Transport, Tracks, Notes, and Routing with unidirectional `dispatchCommand()`, Undo/Redo, and XML/JSON serialization.
+66. - [x] **ARCH-P12-002 — Layer 2 `ShadowCopySlot<T>` & RT Thread Assertions:** Created `Source/Core/RtAssertions.h` (`NEUROMOD_ASSERT_AUDIO_THREAD()`, lock-free triple-buffer `ShadowCopySlot<T>`) and wired `ProjectDocument` → `ShadowCopySlot` into `PluginProcessor.{h,cpp}` and `WebPluginEditor.h`.
+67. - [x] **ARCH-P12-003 — Layer 3 Passive Frontend Store (`EngineDocumentStore.ts`):** Created `Frontend/Web/src/services/EngineDocumentStore.ts` + `JuceBridge` command bindings (`dispatchDocumentCommand`, `getDocumentSnapshot`, `documentUndo`, `documentRedo`).
+68. - [x] **ARCH-P12-004 — Mandatory 4-Second Headless Audio-Contract Regression Test:** Added `Tests/Verification/test_headless_audio_contract.cpp` (registered in CTest) verifying 4s offline `processBlock()` audible RMS, rapid Play → Pause → Play, Undo/Redo, XML export, and clean Stop fade-out with zero UI headers.
+69. - [x] **ARCH-P12-005 — Architecture Guardrails & Docs:** Created `docs/ARCHITECTURE_3_LAYER.md` and codified **Invariant #8** in `AGENTS.md`.
 
 #### 🔴 P0 — Foundation, Data Safety & Zero-Friction Core *(Do First)*
 1. - [x] **UX-PRO-002 — Inline Toast Notification System:** Created `ToastService.ts` + `ToastViewport.tsx` mounted at app root, wired into `App.tsx` `addLog` errors/completions and `MidiArrangeView2.tsx` audio imports.

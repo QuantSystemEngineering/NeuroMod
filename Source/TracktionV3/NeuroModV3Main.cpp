@@ -1,6 +1,8 @@
 #include <JuceHeader.h>
 #include <tracktion_engine/tracktion_engine.h>
 #include "Plugins/NeuroModSynthPlugins.h"
+#include "Core/NeuroModV3ModulationHost.h"
+#include "Core/NeuroModV3CommandDsl.h"
 #include "NeuroModV3McpBridge.h"
 #include "RuntimeDiagnosticsLogger.h"
 #include "../Core/ProjectWorkspaceManager.h"
@@ -60,14 +62,23 @@ public:
         setResizable(true, false);
         setAlwaysOnTop(true);
         if (editor != nullptr)
+        {
+            if (editor->getWidth() < 120 || editor->getHeight() < 80)
+                editor->setSize(std::max(480, editor->getWidth()), std::max(320, editor->getHeight()));
             setContentOwned(editor.release(), true);
+        }
         else
+        {
             setSize(480, 320);
+        }
 
-        if (windowState.lastWindowBounds.has_value() && !windowState.lastWindowBounds->isEmpty())
+        const int safeW = std::max(320, getWidth());
+        const int safeH = std::max(200, getHeight());
+        if (windowState.lastWindowBounds.has_value() && !windowState.lastWindowBounds->isEmpty()
+            && windowState.lastWindowBounds->getWidth() >= 120 && windowState.lastWindowBounds->getHeight() >= 80)
             setBounds(*windowState.lastWindowBounds);
         else
-            centreWithSize(getWidth(), getHeight());
+            centreWithSize(safeW, safeH);
 
         setVisible(true);
         toFront(true);
@@ -109,6 +120,146 @@ static juce::AudioProcessorEditor* safeCreatePluginEditor(juce::AudioPluginInsta
 #endif
 }
 
+static NeuroModPluginEditorWindow* createPluginEditorWindowImpl(te::Plugin* plug, te::PluginWindowState* pws, juce::Component* rawEditor)
+{
+    return new NeuroModPluginEditorWindow(*plug, *pws, std::unique_ptr<juce::Component>(rawEditor));
+}
+
+static NeuroModPluginEditorWindow* safeCreatePluginEditorWindow(te::Plugin* plug, te::PluginWindowState* pws, juce::Component* rawEditor)
+{
+    if (plug == nullptr || pws == nullptr || rawEditor == nullptr) return nullptr;
+#ifdef _MSC_VER
+    __try
+    {
+        return createPluginEditorWindowImpl(plug, pws, rawEditor);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return nullptr;
+    }
+#else
+    try { return createPluginEditorWindowImpl(plug, pws, rawEditor); }
+    catch (...) { return nullptr; }
+#endif
+}
+
+#ifdef _WIN32
+#include <windows.h>
+static LONG WINAPI neuroModUnhandledExceptionFilter(EXCEPTION_POINTERS* ep)
+{
+    const DWORD code = (ep && ep->ExceptionRecord) ? ep->ExceptionRecord->ExceptionCode : 0;
+    const void* addr = (ep && ep->ExceptionRecord) ? ep->ExceptionRecord->ExceptionAddress : nullptr;
+    const DWORD tid = GetCurrentThreadId();
+    char buf[256];
+    std::snprintf(buf, sizeof(buf),
+                  "[FATAL] [CrashFilter] Unhandled SEH exception 0x%08lX at %p on thread %lu",
+                  static_cast<unsigned long>(code), addr, static_cast<unsigned long>(tid));
+    NeuroModV3::RuntimeDiagnosticsLogger::getInstance().log("FATAL", "CrashFilter", buf);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
+
+struct PreflightPlayHead : public juce::AudioPlayHead
+{
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        PositionInfo info;
+        info.setBpm(174.0);
+        info.setTimeSignature(TimeSignature{ 4, 4 });
+        info.setIsPlaying(false);
+        info.setIsRecording(false);
+        info.setTimeInSamples(0);
+        info.setTimeInSeconds(0.0);
+        info.setPpqPosition(0.0);
+        info.setPpqPositionOfLastBarStart(0.0);
+        return info;
+    }
+};
+
+static bool preflightVst3Impl(juce::AudioPluginFormatManager* fm, const juce::PluginDescription* desc, double sr, int blockSize)
+{
+    juce::String err;
+    auto inst = fm->createPluginInstance(*desc, sr, blockSize, err);
+    if (inst == nullptr)
+        return false;
+    PreflightPlayHead dummyPlayHead;
+    inst->setNonRealtime(false);
+    inst->setPlayHead(&dummyPlayHead);
+    inst->prepareToPlay(sr, blockSize);
+    const int numCh = std::max(2, std::max(inst->getTotalNumInputChannels(), inst->getTotalNumOutputChannels()));
+    juce::AudioBuffer<float> buf(numCh, std::max(64, blockSize));
+    buf.clear();
+    juce::MidiBuffer midi;
+    inst->processBlock(buf, midi);
+    inst->setPlayHead(nullptr);
+    inst->releaseResources();
+    return true;
+}
+
+static bool safePreflightVst3(juce::AudioPluginFormatManager* fm, const juce::PluginDescription* desc, double sr, int blockSize, bool* outCrashed)
+{
+    if (outCrashed != nullptr) *outCrashed = false;
+    if (fm == nullptr || desc == nullptr) return false;
+#ifdef _MSC_VER
+    __try
+    {
+        return preflightVst3Impl(fm, desc, sr, blockSize);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        if (outCrashed != nullptr) *outCrashed = true;
+        return false;
+    }
+#else
+    try { return preflightVst3Impl(fm, desc, sr, blockSize); }
+    catch (...)
+    {
+        if (outCrashed != nullptr) *outCrashed = true;
+        return false;
+    }
+#endif
+}
+
+static te::Plugin* createExternalPluginImpl(te::Edit* edit, const juce::PluginDescription* desc)
+{
+    auto ptr = edit->getPluginCache().createNewPlugin(te::ExternalPlugin::xmlTypeName, *desc);
+    if (ptr != nullptr)
+        ptr->incReferenceCount();
+    return ptr.get();
+}
+
+static te::Plugin* safeCreateExternalPluginRaw(te::Edit* edit, const juce::PluginDescription* desc)
+{
+    if (edit == nullptr || desc == nullptr) return nullptr;
+#ifdef _MSC_VER
+    __try
+    {
+        return createExternalPluginImpl(edit, desc);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return nullptr;
+    }
+#else
+    try { return createExternalPluginImpl(edit, desc); }
+    catch (...) { return nullptr; }
+#endif
+}
+
+static int findSafePluginInsertIndex(te::AudioTrack& track)
+{
+    auto plugs = track.pluginList.getPlugins();
+    for (int i = 0; i < plugs.size(); ++i)
+    {
+        auto* p = plugs[i].get();
+        if (dynamic_cast<te::VolumeAndPanPlugin*>(p) != nullptr
+            || dynamic_cast<te::AuxSendPlugin*>(p) != nullptr
+            || dynamic_cast<te::LevelMeterPlugin*>(p) != nullptr)
+            return i;
+    }
+    return plugs.size();
+}
+
 class NeuroModUIBehaviour : public te::UIBehaviour
 {
 public:
@@ -117,19 +268,23 @@ public:
         if (auto* state = dynamic_cast<te::Plugin::WindowState*>(&pws))
         {
             auto& plug = state->plugin;
-            std::unique_ptr<juce::Component> editor;
             if (auto* ext = dynamic_cast<te::ExternalPlugin*>(&plug))
             {
                 if (auto* inst = ext->getAudioPluginInstance())
                 {
-                    editor.reset(safeCreatePluginEditor(inst));
-                    if (editor == nullptr)
-                        editor = std::make_unique<juce::GenericAudioProcessorEditor>(*inst);
+                    if (auto* rawEd = safeCreatePluginEditor(inst))
+                    {
+                        if (auto* win = safeCreatePluginEditorWindow(&plug, &pws, rawEd))
+                            return std::unique_ptr<juce::Component>(win);
+                        NeuroModV3::RuntimeDiagnosticsLogger::getInstance().log(
+                            "WARN", "VST3", "Native editor crashed on HWND attach for " + plug.getName() + " — falling back to Generic Editor");
+                    }
+                    // Fallback to safe JUCE GenericAudioProcessorEditor so user can still control all parameters
+                    auto* genericEd = new juce::GenericAudioProcessorEditor(*inst);
+                    if (auto* win = safeCreatePluginEditorWindow(&plug, &pws, genericEd))
+                        return std::unique_ptr<juce::Component>(win);
                 }
             }
-            if (editor == nullptr)
-                return nullptr;
-            return std::make_unique<NeuroModPluginEditorWindow>(plug, pws, std::move(editor));
         }
         return nullptr;
     }
@@ -149,8 +304,12 @@ public:
         : engine("NeuroMod v3", std::make_unique<NeuroModUIBehaviour>(), nullptr)
     {
         NeuroModV3::RuntimeDiagnosticsLogger::getInstance().initialise();
+#ifdef _WIN32
+        SetUnhandledExceptionFilter(neuroModUnhandledExceptionFilter);
+#endif
         NeuroModV3::RuntimeDiagnosticsLogger::getInstance().log("INFO", "Startup", "Initializing NeuroMod v3 (Tracktion Engine)");
         NeuroModV3::Plugins::registerNeuroModPlugins(engine);
+        NeuroModV3::Core::registerModulationTelemetryPlugin(engine);
         juce::addDefaultFormatsToManager(engine.getPluginManager().pluginFormatManager);
 
         // Explicitly register MP3 & Windows Media audio readers so MP3/M4A clips decode & render peaks reliably
@@ -178,7 +337,7 @@ public:
         if (initialTracks.size() > 1)
             initialTracks[1]->pluginList.insertPlugin(edit->getPluginCache().createNewPlugin(NeuroModV3::Plugins::DrumSamplerTracktionPlugin::xmlTypeName, {}), 0, nullptr);
         if (initialTracks.size() > 2)
-            initialTracks[2]->pluginList.insertPlugin(edit->getPluginCache().createNewPlugin(NeuroModV3::Plugins::DrumSamplerTracktionPlugin::xmlTypeName, {}), 0, nullptr);
+            initialTracks[2]->pluginList.insertPlugin(edit->getPluginCache().createNewPlugin(NeuroModV3::Plugins::BreakSlicerTracktionPlugin::xmlTypeName, {}), 0, nullptr);
         if (initialTracks.size() > 3)
             initialTracks[3]->pluginList.insertPlugin(edit->getPluginCache().createNewPlugin(NeuroModV3::Plugins::SubLock808TracktionPlugin::xmlTypeName, {}), 0, nullptr);
         if (initialTracks.size() > 4)
@@ -232,7 +391,9 @@ public:
             ensureAuxReturnBus(b);
 
         edit->getMasterPluginList().insertPlugin(edit->getPluginCache().createNewPlugin(NeuroModV3::Plugins::LiveLooperTracktionPlugin::xmlTypeName, {}), 0, nullptr);
+        edit->getMasterPluginList().insertPlugin(edit->getPluginCache().createNewPlugin(NeuroModV3::Plugins::MackieBusTracktionPlugin::xmlTypeName, {}), edit->getMasterPluginList().size(), nullptr);
         edit->getMasterPluginList().insertPlugin(edit->getPluginCache().createNewPlugin(NeuroModV3::Plugins::MasterAntiClickLimiterPlugin::xmlTypeName, {}), edit->getMasterPluginList().size(), nullptr);
+        edit->getMasterPluginList().insertPlugin(edit->getPluginCache().createNewPlugin(NeuroModV3::Core::NeuroModTelemetryTapPlugin::xmlTypeName, {}), edit->getMasterPluginList().size(), nullptr);
 
         // Load previously scanned VST3 plugin cache if present
         knownPluginsCacheFile = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
@@ -290,7 +451,8 @@ public:
             .withNativeFunction("getEngineInfo", [this](const juce::Array<juce::var>&, auto completion)
             {
                 auto* info = new juce::DynamicObject();
-                info->setProperty("version", "3.0.0");
+                info->setProperty("version", juce::String(ProjectInfo::versionString));
+                info->setProperty("productName", juce::String(ProjectInfo::projectName));
                 info->setProperty("backend", "Tracktion Engine");
                 info->setProperty("trackCount", te::getAudioTracks(*edit).size());
                 info->setProperty("bpm", edit->tempoSequence.getTempos()[0]->getBpm());
@@ -644,21 +806,54 @@ public:
                     {
                         const auto f = fc.getResult();
                         auto* res = new juce::DynamicObject();
-                        auto tracks = te::getAudioTracks(*edit);
+                        auto tracks = getUserAudioTracks();
                         if (f.exists() && trackIdx >= 0 && trackIdx < tracks.size())
                         {
                             auto& pm = engine.getPluginManager();
                             juce::OwnedArray<juce::PluginDescription> descs;
+                            const bool isVst3File = f.hasFileExtension(".vst3");
+                            const bool isLv2File  = f.hasFileExtension(".lv2");
                             for (auto* fmt : pm.pluginFormatManager.getFormats())
+                            {
+                                if (isVst3File && !fmt->getName().containsIgnoreCase("VST3")) continue;
+                                if (isLv2File  && !fmt->getName().containsIgnoreCase("LV2")) continue;
                                 fmt->findAllTypesForFile(descs, f.getFullPathName());
+                            }
                             if (descs.size() > 0)
                             {
-                                pm.knownPluginList.addType(*descs[0]);
-                                if (auto plug = edit->getPluginCache().createNewPlugin(te::ExternalPlugin::xmlTypeName, *descs[0]))
                                 {
-                                    tracks[trackIdx]->pluginList.insertPlugin(plug, tracks[trackIdx]->pluginList.size(), nullptr);
-                                    plug->showWindowExplicitly();
+                                    const juce::ScopedLock kl(knownPluginsLock);
+                                    pm.knownPluginList.addType(*descs[0]);
+                                }
+                                bool crashedInPreflight = false;
+                                if (!safePreflightVst3(&pm.pluginFormatManager, descs[0], 44100.0, 512, &crashedInPreflight))
+                                {
+                                    const juce::String msg = descs[0]->name + (crashedInPreflight
+                                        ? " crashed inside its VST3 processor (0xc0000005) during pre-flight and was blocked to prevent NeuroMod from closing."
+                                        : " failed to initialize.");
+                                    NeuroModV3::RuntimeDiagnosticsLogger::getInstance().log("ERROR", "VST3", msg);
+                                    res->setProperty("success", false);
+                                    res->setProperty("error", msg);
+                                    res->setProperty("cancelled", false);
+                                    (*sharedCompletion)(juce::var(res));
+                                    return;
+                                }
+                                if (auto* rawPlug = safeCreateExternalPluginRaw(edit.get(), descs[0]))
+                                {
+                                    te::Plugin::Ptr plug(rawPlug);
+                                    rawPlug->decReferenceCount();
+                                    const int insertPos = findSafePluginInsertIndex(*tracks[trackIdx]);
+                                    tracks[trackIdx]->pluginList.insertPlugin(plug, insertPos, nullptr);
+                                    edit->getTransport().ensureContextAllocated();
+                                    const auto plugId = plug->itemID;
+                                    juce::Component::SafePointer<NeuroModV3MainComponent> safeThis(this);
+                                    juce::Timer::callAfterDelay(350, [safeThis, plugId]() {
+                                        if (safeThis == nullptr || safeThis->edit == nullptr) return;
+                                        if (auto found = te::findPluginForID(*safeThis->edit, plugId))
+                                            safeThis->showPluginOnTop(found.get());
+                                    });
                                     res->setProperty("success", true);
+                                    res->setProperty("name", descs[0]->name);
                                     res->setProperty("cancelled", false);
                                     markDirty();
                                     (*sharedCompletion)(juce::var(res));
@@ -741,8 +936,21 @@ public:
                     transport.setLoopRange({ loopStartPos, loopEndPos });
                     transport.looping = enabled;
                     const bool seekToLoopStart = args.size() >= 4 && static_cast<bool>(args[3]);
-                    if (seekToLoopStart && enabled && transport.isPlaying())
-                        transport.setPosition(loopStartPos);
+                    bool snapped = false;
+                    if (enabled && transport.isPlaying())
+                    {
+                        const auto curPos = transport.getPosition();
+                        if (seekToLoopStart || curPos < loopStartPos || curPos >= loopEndPos)
+                        {
+                            transport.setPosition(loopStartPos);
+                            snapped = true;
+                        }
+                    }
+                    NeuroModV3::RuntimeDiagnosticsLogger::getInstance().log(
+                        "INFO", "Loop",
+                        "setLoopRegion enabled=" + juce::String(enabled ? 1 : 0)
+                            + " [" + juce::String(startBeat, 2) + ".." + juce::String(endBeat, 2) + "]"
+                            + (snapped ? " (snapped playhead to loop start)" : ""));
                     markDirty();
                 }
                 completion(juce::var(true));
@@ -754,7 +962,7 @@ public:
                 {
                     const int trackIdx = static_cast<int>(args[0]);
                     const juce::String identifier = args[2].toString();
-                    auto tracks = te::getAudioTracks(*edit);
+                    auto tracks = getUserAudioTracks();
                     if (trackIdx >= 0 && trackIdx < tracks.size())
                     {
                         juce::Array<juce::PluginDescription> typesCopy;
@@ -766,33 +974,54 @@ public:
                         {
                             if (desc.createIdentifierString() == identifier || desc.fileOrIdentifier == identifier)
                             {
-                                if (auto plug = edit->getPluginCache().createNewPlugin(te::ExternalPlugin::xmlTypeName, desc))
+                                const int64_t t0 = juce::Time::currentTimeMillis();
+                                NeuroModV3::RuntimeDiagnosticsLogger::getInstance().log(
+                                    "INFO", "VST3",
+                                    "loadPlugin start: '" + desc.name + "' (" + desc.pluginFormatName
+                                        + ") in=" + juce::String(desc.numInputChannels)
+                                        + " out=" + juce::String(desc.numOutputChannels)
+                                        + " track=" + juce::String(trackIdx)
+                                        + " path=" + desc.fileOrIdentifier);
+                                bool crashedInPreflight = false;
+                                if (!safePreflightVst3(&engine.getPluginManager().pluginFormatManager, &desc, 44100.0, 512, &crashedInPreflight))
                                 {
+                                    const juce::String msg = desc.name + (crashedInPreflight
+                                        ? " crashed inside its VST3 processor (0xc0000005) during pre-flight and was blocked to prevent NeuroMod from closing."
+                                        : " failed to initialize.");
+                                    NeuroModV3::RuntimeDiagnosticsLogger::getInstance().log("ERROR", "VST3", msg);
+                                    res->setProperty("success", false);
+                                    res->setProperty("error", msg);
+                                    completion(juce::var(res));
+                                    return;
+                                }
+                                NeuroModV3::RuntimeDiagnosticsLogger::getInstance().log(
+                                    "INFO", "VST3",
+                                    "preflight PASSED for '" + desc.name + "' in "
+                                        + juce::String(juce::Time::currentTimeMillis() - t0) + " ms");
+                                if (auto* rawPlug = safeCreateExternalPluginRaw(edit.get(), &desc))
+                                {
+                                    te::Plugin::Ptr plug(rawPlug);
+                                    rawPlug->decReferenceCount();
                                     const bool autoOpen = args.size() < 5 || static_cast<bool>(args[4]);
-                                    tracks[trackIdx]->pluginList.insertPlugin(plug, tracks[trackIdx]->pluginList.size(), nullptr);
+                                    const int insertPos = findSafePluginInsertIndex(*tracks[trackIdx]);
+                                    tracks[trackIdx]->pluginList.insertPlugin(plug, insertPos, nullptr);
                                     edit->getTransport().ensureContextAllocated();
                                     if (autoOpen)
                                     {
-                                        // Defer editor creation 180ms so Tracktion finishes prepareToPlay & bus negotiation
-                                        // (prevents Blue Cat FreqAnalyst 2 & other analyzer VST3s from crashing on uninitialized buffers)
+                                        // Defer editor creation 350ms so Tracktion finishes graph rebuild, prepareToPlay & bus negotiation
+                                        const auto plugId = plug->itemID;
                                         juce::Component::SafePointer<NeuroModV3MainComponent> safeThis(this);
-                                        const int insertedIdx = tracks[trackIdx]->pluginList.size() - 1;
-                                        juce::Timer::callAfterDelay(180, [safeThis, trackIdx, insertedIdx]() {
+                                        juce::Timer::callAfterDelay(350, [safeThis, plugId]() {
                                             if (safeThis == nullptr || safeThis->edit == nullptr) return;
-                                            auto trks = te::getAudioTracks(*safeThis->edit);
-                                            if (trackIdx >= 0 && trackIdx < trks.size())
-                                            {
-                                                auto pl = trks[trackIdx]->pluginList.getPlugins();
-                                                if (insertedIdx >= 0 && insertedIdx < pl.size() && pl[insertedIdx] != nullptr)
-                                                    safeThis->showPluginOnTop(pl[insertedIdx]);
-                                            }
+                                            if (auto found = te::findPluginForID(*safeThis->edit, plugId))
+                                                safeThis->showPluginOnTop(found.get());
                                         });
                                     }
                                     markDirty();
                                     res->setProperty("success", true);
                                     res->setProperty("name", desc.name);
                                     res->setProperty("trackIndex", trackIdx);
-                                    res->setProperty("slotIndex", tracks[trackIdx]->pluginList.size() - 1);
+                                    res->setProperty("slotIndex", insertPos);
                                     completion(juce::var(res));
                                     return;
                                 }
@@ -829,11 +1058,17 @@ public:
                 {
                     const int idx = static_cast<int>(args[0]);
                     const float gain = static_cast<float>(static_cast<double>(args[1]));
-                    auto tracks = te::getAudioTracks(*edit);
+                    auto tracks = getUserAudioTracks();
                     if (idx >= 0 && idx < tracks.size())
                     {
                         if (auto* vol = tracks[idx]->getVolumePlugin())
-                            vol->setVolumeDb(juce::Decibels::gainToDecibels(std::max(0.0001f, gain)));
+                        {
+                            const float db = juce::Decibels::gainToDecibels(std::max(0.0001f, gain));
+                            vol->setVolumeDb(db);
+                            NeuroModV3::RuntimeDiagnosticsLogger::getInstance().log(
+                                "INFO", "UI->DSP",
+                                "Track " + juce::String(idx) + " (" + tracks[idx]->getName() + ") volumeDb=" + juce::String(db, 1));
+                        }
                     }
                 }
                 markDirty();
@@ -1111,20 +1346,104 @@ public:
             .withNativeFunction("setRecordArmed", [this](const juce::Array<juce::var>& args, auto completion)
             {
                 const bool armed = args.size() >= 1 ? static_cast<bool>(args[0]) : false;
-                edit->getTransport().ensureContextAllocated();
-                completion(juce::var(armed));
-            })
-            .withNativeFunction("startRecording", [this](const juce::Array<juce::var>&, auto completion)
-            {
-                edit->getTransport().ensureContextAllocated();
-                edit->getTransport().record(false);
+                const int audioTrackIdx = args.size() >= 2 ? static_cast<int>(args[1]) : 0;
+                juce::String devName, err;
+                const bool ok = armAudioTrackForRecording(audioTrackIdx, armed, devName, err);
+                auto* res = new juce::DynamicObject();
+                res->setProperty("armed", armed && ok);
+                res->setProperty("success", ok);
+                res->setProperty("device", devName);
+                if (err.isNotEmpty()) res->setProperty("error", err);
                 markDirty();
+                completion(juce::var(res));
+            })
+            .withNativeFunction("setLoopRecordMode", [](const juce::Array<juce::var>& args, auto completion)
+            {
+                const juce::String mode = args.size() >= 1 ? args[0].toString() : "takes";
+                NeuroModV3::Core::NeuroModV3ModulationHost::getInstance().setLoopRecordMode(mode);
+                NeuroModV3::RuntimeDiagnosticsLogger::getInstance().log("INFO", "Recording", "Loop record mode -> " + mode);
                 completion(juce::var(true));
+            })
+            .withNativeFunction("setRecordSource", [](const juce::Array<juce::var>& args, auto completion)
+            {
+                const juce::String src = args.size() >= 1 ? args[0].toString() : "auto";
+                NeuroModV3::Core::NeuroModV3ModulationHost::getInstance().setRecordSourceMode(src);
+                NeuroModV3::RuntimeDiagnosticsLogger::getInstance().log("INFO", "Recording", "Record source -> " + src);
+                completion(juce::var(true));
+            })
+            .withNativeFunction("startRecording", [this](const juce::Array<juce::var>& args, auto completion)
+            {
+                const int audioTrackIdx = args.size() >= 1 ? static_cast<int>(args[0]) : 0;
+                auto& modHost = NeuroModV3::Core::NeuroModV3ModulationHost::getInstance();
+                const juce::String srcMode = modHost.getRecordSourceMode();
+                juce::String devName, err;
+                const bool tryHw = (srcMode != "resample");
+                const bool hwArmed = tryHw ? armAudioTrackForRecording(audioTrackIdx, true, devName, err) : false;
+                ++transportOpGen;
+                if (auto* ml = findMasterLimiter())
+                    ml->beginFadeIn();
+
+                bool ok = false;
+                if (hwArmed && srcMode != "resample")
+                {
+                    edit->getTransport().record(false);
+                    ok = true;
+                    NeuroModV3::RuntimeDiagnosticsLogger::getInstance().log(
+                        "INFO", "Recording", "Hardware audio recording started on Audio Track " + juce::String(audioTrackIdx + 1) + " via " + devName);
+                }
+                else if (srcMode != "hardware")
+                {
+                    // Internal Master Bus Resampling: records live MIDI/Synth playback straight to Audio Track WAV!
+                    sessionRecordedClipIds.clear();
+                    const double startBeat = edit->tempoSequence.toBeats(edit->getTransport().getPosition()).inBeats();
+                    prevRecBeat = startBeat;
+                    const auto recFile = workspace.getAudioDir().getChildFile(
+                        "Resample_T" + juce::String(audioTrackIdx + 1) + "_Take1_" + juce::String(juce::Time::currentTimeMillis()) + ".wav");
+                    ok = modHost.beginResampleCapture(recFile, audioTrackIdx, startBeat, 1);
+                    if (ok)
+                    {
+                        devName = "Internal Master Resample";
+                        startSmoothPlay();
+                        NeuroModV3::RuntimeDiagnosticsLogger::getInstance().log(
+                            "INFO", "Recording",
+                            "Internal Master Resample started (mode=" + modHost.getLoopRecordMode() + ") -> " + recFile.getFileName()
+                                + " (Audio Track " + juce::String(audioTrackIdx + 1) + " @ beat " + juce::String(startBeat, 2) + ")");
+                    }
+                    else
+                    {
+                        err = "Failed to open resample WAV file: " + recFile.getFullPathName();
+                        NeuroModV3::RuntimeDiagnosticsLogger::getInstance().log("ERROR", "Recording", err);
+                    }
+                }
+                else
+                {
+                    NeuroModV3::RuntimeDiagnosticsLogger::getInstance().log("ERROR", "Recording", err);
+                }
+                markDirty();
+                auto* res = new juce::DynamicObject();
+                res->setProperty("success", ok);
+                res->setProperty("device", devName);
+                if (!ok && err.isNotEmpty()) res->setProperty("error", err);
+                completion(juce::var(res));
             })
             .withNativeFunction("stopRecording", [this](const juce::Array<juce::var>&, auto completion)
             {
+                auto cap = NeuroModV3::Core::NeuroModV3ModulationHost::getInstance().stopResampleCapture();
                 stopSmoothly();
-                completion(juce::var(true));
+                const juce::String insertedClipId = cap.valid ? finalizeRecordedClipToTrack(cap) : juce::String();
+                if (webView != nullptr)
+                {
+                    auto* doneObj = new juce::DynamicObject();
+                    doneObj->setProperty("active", false);
+                    webView->emitEventIfBrowserIsVisible("liveRecordingState", juce::var(doneObj));
+                }
+                wasResampleCapturing = false;
+                markDirty();
+                auto* res = new juce::DynamicObject();
+                res->setProperty("success", true);
+                res->setProperty("clipId", insertedClipId);
+                res->setProperty("resampled", cap.valid);
+                completion(juce::var(res));
             })
             .withNativeFunction("setPluginParameter", [this](const juce::Array<juce::var>& args, auto completion)
             {
@@ -1240,27 +1559,66 @@ public:
 
                             if (notesArr->size() > 0)
                             {
-                                auto clip = track->insertMIDIClip({ te::TimePosition::fromSeconds(0.0), te::TimePosition::fromSeconds(60.0) }, nullptr);
+                                double maxEndBeat = 32.0;
+                                for (const auto& nVar : *notesArr)
+                                {
+                                    if (auto* nObj = nVar.getDynamicObject())
+                                    {
+                                        const double sb = nObj->hasProperty("startStep")
+                                            ? (static_cast<double>(nObj->getProperty("startStep")) / 4.0)
+                                            : (nObj->hasProperty("startBeat")
+                                                ? static_cast<double>(nObj->getProperty("startBeat"))
+                                                : static_cast<double>(nObj->getProperty("start")));
+                                        const double lb = nObj->hasProperty("lengthSteps")
+                                            ? std::max(0.0625, static_cast<double>(nObj->getProperty("lengthSteps")) / 4.0)
+                                            : (nObj->hasProperty("lengthBeats")
+                                                ? std::max(0.0625, static_cast<double>(nObj->getProperty("lengthBeats")))
+                                                : std::max(0.0625, static_cast<double>(nObj->getProperty("duration"))));
+                                        maxEndBeat = std::max(maxEndBeat, sb + lb + 4.0);
+                                    }
+                                }
+                                const auto clipEndTime = edit->tempoSequence.toTime(te::BeatPosition::fromBeats(maxEndBeat));
+                                auto clip = track->insertMIDIClip({ te::TimePosition::fromSeconds(0.0), clipEndTime }, nullptr);
                                 if (clip != nullptr)
                                 {
                                     auto& seq = clip->getSequence();
+                                    int addedNotes = 0;
                                     for (const auto& nVar : *notesArr)
                                     {
                                         if (auto* nObj = nVar.getDynamicObject())
                                         {
-                                            const int pitch = static_cast<int>(nObj->getProperty("pitch"));
-                                            const double vel = static_cast<double>(nObj->getProperty("velocity"));
-                                            const double startStep = static_cast<double>(nObj->getProperty("startStep"));
-                                            const double lenSteps = std::max(0.25, static_cast<double>(nObj->getProperty("lengthSteps")));
+                                            const int pitch = nObj->hasProperty("pitch")
+                                                ? static_cast<int>(nObj->getProperty("pitch"))
+                                                : (nObj->hasProperty("note") ? static_cast<int>(nObj->getProperty("note")) : -1);
+                                            if (pitch < 0 || pitch > 127)
+                                                continue;
+                                            const double vel = nObj->hasProperty("velocity")
+                                                ? static_cast<double>(nObj->getProperty("velocity"))
+                                                : 100.0;
+                                            const double startBeat = nObj->hasProperty("startStep")
+                                                ? (static_cast<double>(nObj->getProperty("startStep")) / 4.0)
+                                                : (nObj->hasProperty("startBeat")
+                                                    ? static_cast<double>(nObj->getProperty("startBeat"))
+                                                    : static_cast<double>(nObj->getProperty("start")));
+                                            const double lenBeats = nObj->hasProperty("lengthSteps")
+                                                ? std::max(0.0625, static_cast<double>(nObj->getProperty("lengthSteps")) / 4.0)
+                                                : (nObj->hasProperty("lengthBeats")
+                                                    ? std::max(0.0625, static_cast<double>(nObj->getProperty("lengthBeats")))
+                                                    : std::max(0.0625, static_cast<double>(nObj->getProperty("duration"))));
                                             seq.addNote(
                                                 pitch,
-                                                te::BeatPosition::fromBeats(startStep / 4.0),
-                                                te::BeatDuration::fromBeats(lenSteps / 4.0),
+                                                te::BeatPosition::fromBeats(std::max(0.0, startBeat)),
+                                                te::BeatDuration::fromBeats(lenBeats),
                                                 std::clamp(static_cast<int>(vel <= 1.0 ? vel * 127.0 : vel), 1, 127),
                                                 0,
                                                 nullptr);
+                                            ++addedNotes;
                                         }
                                     }
+                                    NeuroModV3::RuntimeDiagnosticsLogger::getInstance().log(
+                                        "INFO", "MIDI-Sync",
+                                        "Track[" + juce::String(targetIdx) + "] ch=" + juce::String(ch)
+                                            + " synced " + juce::String(addedNotes) + " notes (len=" + juce::String(maxEndBeat, 1) + " beats)");
                                 }
                             }
                         }
@@ -1353,7 +1711,7 @@ public:
             {
                 if (args.size() >= 2)
                 {
-                    auto tracks = te::getAudioTracks(*edit);
+                    auto tracks = getUserAudioTracks();
                     const int tIdx = static_cast<int>(args[0]);
                     const int pIdx = static_cast<int>(args[1]);
                     if (tIdx >= 0 && tIdx < tracks.size())
@@ -1361,7 +1719,7 @@ public:
                         auto plugins = tracks[tIdx]->pluginList.getPlugins();
                         if (pIdx >= 0 && pIdx < plugins.size() && plugins[pIdx] != nullptr)
                         {
-                            plugins[pIdx]->showWindowExplicitly();
+                            showPluginOnTop(plugins[pIdx]);
                             completion(juce::var(true));
                             return;
                         }
@@ -1379,21 +1737,53 @@ public:
                     {
                         const auto f = fc.getResult();
                         auto* res = new juce::DynamicObject();
-                        auto tracks = te::getAudioTracks(*edit);
+                        auto tracks = getUserAudioTracks();
                         if (f.exists() && trackIdx >= 0 && trackIdx < tracks.size())
                         {
                             auto& pm = engine.getPluginManager();
                             juce::OwnedArray<juce::PluginDescription> descs;
+                            const bool isVst3File = f.hasFileExtension(".vst3");
+                            const bool isLv2File  = f.hasFileExtension(".lv2");
                             for (auto* fmt : pm.pluginFormatManager.getFormats())
+                            {
+                                if (isVst3File && !fmt->getName().containsIgnoreCase("VST3")) continue;
+                                if (isLv2File  && !fmt->getName().containsIgnoreCase("LV2")) continue;
                                 fmt->findAllTypesForFile(descs, f.getFullPathName());
+                            }
 
                             if (descs.size() > 0)
                             {
-                                pm.knownPluginList.addType(*descs[0]);
-                                if (auto plug = edit->getPluginCache().createNewPlugin(te::ExternalPlugin::xmlTypeName, *descs[0]))
                                 {
-                                    tracks[trackIdx]->pluginList.insertPlugin(plug, tracks[trackIdx]->pluginList.size(), nullptr);
-                                    plug->showWindowExplicitly();
+                                    const juce::ScopedLock kl(knownPluginsLock);
+                                    pm.knownPluginList.addType(*descs[0]);
+                                }
+                                bool crashedInPreflight = false;
+                                if (!safePreflightVst3(&pm.pluginFormatManager, descs[0], 44100.0, 512, &crashedInPreflight))
+                                {
+                                    const juce::String msg = descs[0]->name + (crashedInPreflight
+                                        ? " crashed inside its VST3 processor (0xc0000005) during pre-flight and was blocked to prevent NeuroMod from closing."
+                                        : " failed to initialize.");
+                                    NeuroModV3::RuntimeDiagnosticsLogger::getInstance().log("ERROR", "VST3", msg);
+                                    res->setProperty("success", false);
+                                    res->setProperty("error", msg);
+                                    res->setProperty("cancelled", false);
+                                    (*sharedCompletion)(juce::var(res));
+                                    return;
+                                }
+                                if (auto* rawPlug = safeCreateExternalPluginRaw(edit.get(), descs[0]))
+                                {
+                                    te::Plugin::Ptr plug(rawPlug);
+                                    rawPlug->decReferenceCount();
+                                    const int insertPos = findSafePluginInsertIndex(*tracks[trackIdx]);
+                                    tracks[trackIdx]->pluginList.insertPlugin(plug, insertPos, nullptr);
+                                    edit->getTransport().ensureContextAllocated();
+                                    const auto plugId = plug->itemID;
+                                    juce::Component::SafePointer<NeuroModV3MainComponent> safeThis(this);
+                                    juce::Timer::callAfterDelay(350, [safeThis, plugId]() {
+                                        if (safeThis == nullptr || safeThis->edit == nullptr) return;
+                                        if (auto found = te::findPluginForID(*safeThis->edit, plugId))
+                                            safeThis->showPluginOnTop(found.get());
+                                    });
                                     res->setProperty("success", true);
                                     res->setProperty("name", descs[0]->name);
                                     markDirty();
@@ -1424,11 +1814,23 @@ public:
             .withNativeFunction("tracktionRecord", [this](const juce::Array<juce::var>& args, auto completion)
             {
                 const bool startRec = args.size() >= 1 ? static_cast<bool>(args[0]) : true;
-                auto& transport = edit->getTransport();
+                const int audioTrackIdx = args.size() >= 2 ? static_cast<int>(args[1]) : 0;
                 if (startRec)
-                    transport.record(false);
-                else
-                    transport.stop(false, false);
+                {
+                    juce::String devName, err;
+                    const bool armedOk = armAudioTrackForRecording(audioTrackIdx, true, devName, err);
+                    ++transportOpGen;
+                    if (auto* ml = findMasterLimiter())
+                        ml->beginFadeIn();
+                    if (armedOk)
+                        edit->getTransport().record(false);
+                    else
+                        NeuroModV3::RuntimeDiagnosticsLogger::getInstance().log("ERROR", "Recording", err);
+                    markDirty();
+                    completion(juce::var(armedOk));
+                    return;
+                }
+                stopSmoothly();
                 markDirty();
                 completion(juce::var(true));
             })
@@ -1900,6 +2302,497 @@ public:
                 const bool ok = edit->getUndoManager().redo();
                 markDirty();
                 completion(juce::var(ok));
+            })
+            // ===== P6–P12 Full Parity RPCs & MAGDA-Style Undoable Symbolic Command DSL =====
+            .withNativeFunction("getModMatrixState", [](const juce::Array<juce::var>&, auto completion)
+            {
+                completion(NeuroModV3::Core::NeuroModV3ModulationHost::getInstance().getModMatrixStateJson());
+            })
+            .withNativeFunction("setModSlot", [](const juce::Array<juce::var>& args, auto completion)
+            {
+                if (args.size() >= 4)
+                {
+                    const int idx = static_cast<int>(args[0]);
+                    DSGNRG::DSP::ModSlot s;
+                    s.source = static_cast<DSGNRG::DSP::ModSource>(static_cast<int>(args[1]));
+                    s.destination = static_cast<DSGNRG::DSP::ModDestination>(static_cast<int>(args[2]));
+                    s.amount = static_cast<float>(static_cast<double>(args[3]));
+                    s.enabled = (args.size() >= 5) ? (static_cast<bool>(args[4]) ? 1 : 0) : 1;
+                    if (idx >= 0 && idx < static_cast<int>(DSGNRG::DSP::ModulationMatrix::kMaxSlots))
+                        NeuroModV3::Core::NeuroModV3ModulationHost::getInstance().getModMatrix().setSlot(static_cast<size_t>(idx), s);
+                }
+                completion(juce::var(true));
+            })
+            .withNativeFunction("clearModSlot", [](const juce::Array<juce::var>& args, auto completion)
+            {
+                if (args.size() >= 1)
+                {
+                    const int idx = static_cast<int>(args[0]);
+                    if (idx >= 0 && idx < static_cast<int>(DSGNRG::DSP::ModulationMatrix::kMaxSlots))
+                        NeuroModV3::Core::NeuroModV3ModulationHost::getInstance().getModMatrix().setSlot(static_cast<size_t>(idx), DSGNRG::DSP::ModSlot{});
+                }
+                completion(juce::var(true));
+            })
+            .withNativeFunction("resetModMatrix", [](const juce::Array<juce::var>&, auto completion)
+            {
+                NeuroModV3::Core::NeuroModV3ModulationHost::getInstance().getModMatrix().clearAllSlots();
+                completion(juce::var(true));
+            })
+            .withNativeFunction("getChaosState", [](const juce::Array<juce::var>&, auto completion)
+            {
+                completion(NeuroModV3::Core::NeuroModV3ModulationHost::getInstance().getChaosStateJson());
+            })
+            .withNativeFunction("setChaosParams", [](const juce::Array<juce::var>& args, auto completion)
+            {
+                auto& bank = NeuroModV3::Core::NeuroModV3ModulationHost::getInstance().getChaosBank();
+                float rate = bank.getRateHz();
+                float amount = bank.getChaosAmount();
+                bool frozen = bank.isFrozen();
+                if (args.size() >= 1 && args[0].isObject())
+                {
+                    auto* o = args[0].getDynamicObject();
+                    if (o->hasProperty("rateHz")) rate = static_cast<float>(static_cast<double>(o->getProperty("rateHz")));
+                    if (o->hasProperty("chaosAmount")) amount = static_cast<float>(static_cast<double>(o->getProperty("chaosAmount")));
+                    if (o->hasProperty("frozen")) frozen = static_cast<bool>(o->getProperty("frozen"));
+                    bank.setParameters(rate, amount, frozen);
+                    if (o->hasProperty("seed"))
+                        bank.reset(static_cast<uint64_t>(static_cast<juce::int64>(o->getProperty("seed"))));
+                }
+                else if (args.size() >= 2)
+                {
+                    rate = static_cast<float>(static_cast<double>(args[0]));
+                    amount = static_cast<float>(static_cast<double>(args[1]));
+                    if (args.size() >= 3) frozen = static_cast<bool>(args[2]);
+                    bank.setParameters(rate, amount, frozen);
+                }
+                completion(NeuroModV3::Core::NeuroModV3ModulationHost::getInstance().getChaosStateJson());
+            })
+            .withNativeFunction("getBreakSlices", [this](const juce::Array<juce::var>&, auto completion)
+            {
+                juce::Array<juce::var> arr;
+                if (auto* bs = dynamic_cast<NeuroModV3::Plugins::BreakSlicerTracktionPlugin*>(
+                        NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, "breaks")))
+                {
+                    for (const auto& s : bs->getSlicer().getSlices())
+                    {
+                        auto* o = new juce::DynamicObject();
+                        o->setProperty("index", s.index);
+                        o->setProperty("midiNote", s.midiNote);
+                        o->setProperty("startSample", static_cast<juce::int64>(s.startSample));
+                        o->setProperty("endSample", static_cast<juce::int64>(s.endSample));
+                        o->setProperty("lengthSamples", static_cast<juce::int64>(s.lengthSamples));
+                        o->setProperty("peakEnergy", s.peakEnergy);
+                        o->setProperty("isReverse", s.isReverse);
+                        o->setProperty("pitchEnvAmount", s.pitchEnvAmount);
+                        o->setProperty("pitchEnvDecaySec", s.pitchEnvDecaySec);
+                        o->setProperty("gain", s.gain);
+                        o->setProperty("pan", s.pan);
+                        o->setProperty("startOffsetSamples", static_cast<juce::int64>(s.startOffsetSamples));
+                        o->setProperty("ampDecaySec", s.ampDecaySec);
+                        o->setProperty("tuneSemitones", s.tuneSemitones);
+                        arr.add(juce::var(o));
+                    }
+                }
+                completion(juce::var(arr));
+            })
+            .withNativeFunction("getBreakSlicerInfo", [this](const juce::Array<juce::var>&, auto completion)
+            {
+                auto* o = new juce::DynamicObject();
+                if (auto* bs = dynamic_cast<NeuroModV3::Plugins::BreakSlicerTracktionPlugin*>(
+                        NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, "breaks")))
+                {
+                    o->setProperty("analyzed", bs->getSlicer().isAnalyzed());
+                    o->setProperty("totalSamples", static_cast<juce::int64>(bs->getSlicer().getTotalSamples()));
+                    o->setProperty("sampleName", bs->getLoadedSampleName());
+                    o->setProperty("vintageMode", static_cast<int>(bs->getSlicer().getVintageSamplerMode()));
+                }
+                completion(juce::var(o));
+            })
+            .withNativeFunction("loadBreakSampleFile", [this](const juce::Array<juce::var>& args, auto completion)
+            {
+                bool ok = false;
+                if (args.size() >= 1)
+                {
+                    const juce::File f(args[0].toString());
+                    if (f.existsAsFile())
+                    {
+                        if (auto reader = std::unique_ptr<juce::AudioFormatReader>(
+                                engine.getAudioFileFormatManager().readFormatManager.createReaderFor(f)))
+                        {
+                            const int nSamples = static_cast<int>(std::min<juce::int64>(reader->lengthInSamples, static_cast<juce::int64>(reader->sampleRate * 30.0)));
+                            juce::AudioBuffer<float> buf(static_cast<int>(std::min<unsigned int>(2, reader->numChannels)), nSamples);
+                            reader->read(&buf, 0, nSamples, 0, true, true);
+                            if (auto* bs = dynamic_cast<NeuroModV3::Plugins::BreakSlicerTracktionPlugin*>(
+                                    NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, "breaks")))
+                            {
+                                ok = bs->loadBreakFromBuffer(buf, reader->sampleRate, f.getFileName());
+                            }
+                        }
+                    }
+                }
+                completion(juce::var(ok));
+            })
+            .withNativeFunction("browseAndLoadBreakSample", [this](const juce::Array<juce::var>&, auto completion)
+            {
+                auto sharedCompletion = std::make_shared<juce::WebBrowserComponent::NativeFunctionCompletion>(std::move(completion));
+                fileChooser = std::make_unique<juce::FileChooser>(
+                    "Load Breakbeat Sample (WAV / FLAC / MP3)",
+                    juce::File::getSpecialLocation(juce::File::userMusicDirectory),
+                    "*.wav;*.flac;*.mp3;*.aif;*.aiff");
+                fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                    [this, sharedCompletion](const juce::FileChooser& fc)
+                    {
+                        bool ok = false;
+                        const auto f = fc.getResult();
+                        if (f.existsAsFile())
+                        {
+                            if (auto reader = std::unique_ptr<juce::AudioFormatReader>(
+                                    engine.getAudioFileFormatManager().readFormatManager.createReaderFor(f)))
+                            {
+                                const int nSamples = static_cast<int>(std::min<juce::int64>(reader->lengthInSamples, static_cast<juce::int64>(reader->sampleRate * 30.0)));
+                                juce::AudioBuffer<float> buf(static_cast<int>(std::min<unsigned int>(2, reader->numChannels)), nSamples);
+                                reader->read(&buf, 0, nSamples, 0, true, true);
+                                if (auto* bs = dynamic_cast<NeuroModV3::Plugins::BreakSlicerTracktionPlugin*>(
+                                        NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, "breaks")))
+                                {
+                                    ok = bs->loadBreakFromBuffer(buf, reader->sampleRate, f.getFileName());
+                                }
+                            }
+                        }
+                        (*sharedCompletion)(juce::var(ok));
+                    });
+            })
+            .withNativeFunction("setBreakSliceParams", [this](const juce::Array<juce::var>& args, auto completion)
+            {
+                if (auto* bs = dynamic_cast<NeuroModV3::Plugins::BreakSlicerTracktionPlugin*>(
+                        NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, "breaks")))
+                {
+                    if (args.size() >= 6)
+                    {
+                        const int idx = static_cast<int>(args[0]);
+                        bs->getSlicer().setSliceReverse(idx, static_cast<bool>(args[1]));
+                        bs->getSlicer().setSlicePitchEnv(idx, static_cast<float>(static_cast<double>(args[2])), static_cast<float>(static_cast<double>(args[3])));
+                        bs->getSlicer().setSliceGainPan(idx, static_cast<float>(static_cast<double>(args[4])), static_cast<float>(static_cast<double>(args[5])));
+                    }
+                }
+                completion(juce::var(true));
+            })
+            .withNativeFunction("setBreakSliceMicroEdit", [this](const juce::Array<juce::var>& args, auto completion)
+            {
+                if (auto* bs = dynamic_cast<NeuroModV3::Plugins::BreakSlicerTracktionPlugin*>(
+                        NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, "breaks")))
+                {
+                    if (args.size() >= 4)
+                    {
+                        bs->getSlicer().setSliceMicroEdit(
+                            static_cast<int>(args[0]),
+                            static_cast<int64_t>(static_cast<juce::int64>(args[1])),
+                            static_cast<float>(static_cast<double>(args[2])),
+                            static_cast<float>(static_cast<double>(args[3])));
+                    }
+                }
+                completion(juce::var(true));
+            })
+            .withNativeFunction("setBreakCamouflageParams", [this](const juce::Array<juce::var>& args, auto completion)
+            {
+                if (auto* bs = dynamic_cast<NeuroModV3::Plugins::BreakSlicerTracktionPlugin*>(
+                        NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, "breaks")))
+                {
+                    if (args.size() >= 2)
+                        bs->setCamouflageParams(static_cast<float>(static_cast<double>(args[0])), static_cast<float>(static_cast<double>(args[1])));
+                }
+                completion(juce::var(true));
+            })
+            .withNativeFunction("setVintageSamplerMode", [this](const juce::Array<juce::var>& args, auto completion)
+            {
+                if (auto* bs = dynamic_cast<NeuroModV3::Plugins::BreakSlicerTracktionPlugin*>(
+                        NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, "breaks")))
+                {
+                    const int mode = args.size() >= 1 ? static_cast<int>(args[0]) : 0;
+                    const float rate = args.size() >= 2 ? static_cast<float>(static_cast<double>(args[1])) : 22050.0f;
+                    const float cutoff = args.size() >= 3 ? static_cast<float>(static_cast<double>(args[2])) : 9800.0f;
+                    const float res = args.size() >= 4 ? static_cast<float>(static_cast<double>(args[3])) : 0.35f;
+                    bs->setVintageParams(mode, rate, cutoff, res);
+                }
+                completion(juce::var(true));
+            })
+            .withNativeFunction("getPluginParameters", [this](const juce::Array<juce::var>&, auto completion)
+            {
+                auto* out = new juce::DynamicObject();
+                const char* aliases[] = { "sub", "reese", "verve", "drums", "breaks", "mackie" };
+                for (const char* alias : aliases)
+                {
+                    if (auto* p = NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, alias))
+                    {
+                        for (auto* ap : p->getAutomatableParameters())
+                        {
+                            if (ap != nullptr)
+                                out->setProperty(juce::String(alias) + "_" + ap->paramID, ap->getCurrentValue());
+                        }
+                    }
+                }
+                completion(juce::var(out));
+            })
+            .withNativeFunction("setPluginParametersBatch", [this](const juce::Array<juce::var>& args, auto completion)
+            {
+                if (args.size() >= 1 && args[0].isObject())
+                {
+                    edit->getUndoManager().beginNewTransaction("Set Synth Parameters");
+                    auto* o = args[0].getDynamicObject();
+                    for (const auto& kv : o->getProperties())
+                    {
+                        const juce::String key = kv.name.toString();
+                        const float val = static_cast<float>(static_cast<double>(kv.value));
+                        const juce::String prefix = key.upToFirstOccurrenceOf("_", false, false);
+                        const juce::String paramId = key.fromFirstOccurrenceOf("_", false, false);
+                        if (auto* plug = NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, prefix))
+                            NeuroModV3::Core::NeuroModV3CommandDsl::setPluginParamByName(*plug, paramId, val, false);
+                    }
+                }
+                completion(juce::var(true));
+            })
+            .withNativeFunction("setHostedPluginParameter", [this](const juce::Array<juce::var>& args, auto completion)
+            {
+                bool ok = false;
+                if (args.size() >= 3)
+                {
+                    const int trackIdx = static_cast<int>(args[0]);
+                    const int slotIdx = static_cast<int>(args[1]);
+                    const int paramIdx = static_cast<int>(args[2]);
+                    const float val = args.size() >= 4 ? static_cast<float>(static_cast<double>(args[3])) : 0.0f;
+                    auto tracks = getUserAudioTracks();
+                    if (trackIdx >= 0 && trackIdx < tracks.size())
+                    {
+                        auto plugs = tracks[trackIdx]->pluginList.getPlugins();
+                        if (slotIdx >= 0 && slotIdx < plugs.size() && plugs[slotIdx] != nullptr)
+                        {
+                            auto params = plugs[slotIdx]->getAutomatableParameters();
+                            if (paramIdx >= 0 && paramIdx < params.size() && params[paramIdx] != nullptr)
+                            {
+                                params[paramIdx]->setNormalisedParameter(std::clamp(val, 0.0f, 1.0f), juce::sendNotification);
+                                ok = true;
+                            }
+                        }
+                    }
+                }
+                completion(juce::var(ok));
+            })
+            .withNativeFunction("triggerNativeNoteOn", [this](const juce::Array<juce::var>& args, auto completion)
+            {
+                const int ch = args.size() >= 1 ? static_cast<int>(args[0]) : 1;
+                const int note = args.size() >= 2 ? static_cast<int>(args[1]) : 60;
+                const float vel = args.size() >= 3 ? static_cast<float>(static_cast<double>(args[2])) : 0.85f;
+                const float vel01 = (vel > 1.0f) ? (vel / 127.0f) : vel;
+                if (ch == 1)
+                {
+                    if (auto* p = dynamic_cast<NeuroModV3::Plugins::SubLock808TracktionPlugin*>(NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, "sub")))
+                        p->pushAuditionNote(true, note, vel01);
+                }
+                else if (ch == 2)
+                {
+                    if (auto* p = dynamic_cast<NeuroModV3::Plugins::NeuroReeseTracktionPlugin*>(NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, "reese")))
+                        p->pushAuditionNote(true, note, vel01);
+                }
+                else if (ch == 3 || ch == 4)
+                {
+                    if (auto* p = dynamic_cast<NeuroModV3::Plugins::LiquidVerveTracktionPlugin*>(NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, "verve")))
+                        p->pushAuditionNote(true, note, vel01);
+                }
+                else if (ch == 10 || ch == 11)
+                {
+                    if (auto* p = dynamic_cast<NeuroModV3::Plugins::DrumSamplerTracktionPlugin*>(NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, "drums")))
+                        p->pushAuditionNote(true, note, vel01);
+                }
+                else if (ch == 12)
+                {
+                    if (auto* p = dynamic_cast<NeuroModV3::Plugins::BreakSlicerTracktionPlugin*>(NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, "breaks")))
+                        p->pushAuditionNote(true, note, vel01);
+                }
+                completion(juce::var(true));
+            })
+            .withNativeFunction("triggerNativeNoteOff", [this](const juce::Array<juce::var>& args, auto completion)
+            {
+                const int ch = args.size() >= 1 ? static_cast<int>(args[0]) : 1;
+                const int note = args.size() >= 2 ? static_cast<int>(args[1]) : 60;
+                if (ch == 1)
+                {
+                    if (auto* p = dynamic_cast<NeuroModV3::Plugins::SubLock808TracktionPlugin*>(NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, "sub")))
+                        p->pushAuditionNote(false, note, 0.0f);
+                }
+                else if (ch == 2)
+                {
+                    if (auto* p = dynamic_cast<NeuroModV3::Plugins::NeuroReeseTracktionPlugin*>(NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, "reese")))
+                        p->pushAuditionNote(false, note, 0.0f);
+                }
+                else if (ch == 3 || ch == 4)
+                {
+                    if (auto* p = dynamic_cast<NeuroModV3::Plugins::LiquidVerveTracktionPlugin*>(NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, "verve")))
+                        p->pushAuditionNote(false, note, 0.0f);
+                }
+                completion(juce::var(true));
+            })
+            .withNativeFunction("triggerNativeNote", [this](const juce::Array<juce::var>& args, auto completion)
+            {
+                const int ch = args.size() >= 1 ? static_cast<int>(args[0]) : 1;
+                const int note = args.size() >= 2 ? static_cast<int>(args[1]) : 60;
+                const float vel = args.size() >= 3 ? static_cast<float>(static_cast<double>(args[2])) : 0.85f;
+                const float vel01 = (vel > 1.0f) ? (vel / 127.0f) : vel;
+                if (ch == 1)
+                {
+                    if (auto* p = dynamic_cast<NeuroModV3::Plugins::SubLock808TracktionPlugin*>(NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, "sub")))
+                        p->pushAuditionNote(true, note, vel01);
+                }
+                else if (ch == 2)
+                {
+                    if (auto* p = dynamic_cast<NeuroModV3::Plugins::NeuroReeseTracktionPlugin*>(NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, "reese")))
+                        p->pushAuditionNote(true, note, vel01);
+                }
+                else if (ch == 3 || ch == 4)
+                {
+                    if (auto* p = dynamic_cast<NeuroModV3::Plugins::LiquidVerveTracktionPlugin*>(NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, "verve")))
+                        p->pushAuditionNote(true, note, vel01);
+                }
+                else if (ch == 10 || ch == 11)
+                {
+                    if (auto* p = dynamic_cast<NeuroModV3::Plugins::DrumSamplerTracktionPlugin*>(NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, "drums")))
+                        p->pushAuditionNote(true, note, vel01);
+                }
+                else if (ch == 12)
+                {
+                    if (auto* p = dynamic_cast<NeuroModV3::Plugins::BreakSlicerTracktionPlugin*>(NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, "breaks")))
+                        p->pushAuditionNote(true, note, vel01);
+                }
+                completion(juce::var(true));
+            })
+            .withNativeFunction("triggerDrumVoice", [this](const juce::Array<juce::var>& args, auto completion)
+            {
+                const int note = args.size() >= 1 ? static_cast<int>(args[0]) : 36;
+                const float vel = args.size() >= 2 ? static_cast<float>(static_cast<double>(args[1])) : 0.9f;
+                if (auto* p = dynamic_cast<NeuroModV3::Plugins::DrumSamplerTracktionPlugin*>(NeuroModV3::Core::NeuroModV3CommandDsl::findNeuroModPluginByAlias(*edit, "drums")))
+                    p->pushAuditionNote(true, note, (vel > 1.0f) ? (vel / 127.0f) : vel);
+                completion(juce::var(true));
+            })
+            .withNativeFunction("setTrackSolo", [this](const juce::Array<juce::var>& args, auto completion)
+            {
+                if (args.size() >= 2)
+                {
+                    const int idx = static_cast<int>(args[0]);
+                    const bool solo = static_cast<bool>(args[1]);
+                    auto tracks = getUserAudioTracks();
+                    if (idx >= 0 && idx < tracks.size())
+                    {
+                        tracks[idx]->setSolo(solo);
+                        markDirty();
+                    }
+                }
+                completion(juce::var(true));
+            })
+            .withNativeFunction("requestTelemetry", [](const juce::Array<juce::var>&, auto completion)
+            {
+                completion(NeuroModV3::Core::NeuroModV3ModulationHost::getInstance().getTelemetryJson());
+            })
+            .withNativeFunction("getDawTransportState", [this](const juce::Array<juce::var>&, auto completion)
+            {
+                auto* o = new juce::DynamicObject();
+                o->setProperty("isPlaying", edit->getTransport().isPlaying());
+                o->setProperty("bpm", edit->tempoSequence.getTempo(0) ? edit->tempoSequence.getTempo(0)->getBpm() : 174.0);
+                o->setProperty("ppq", edit->tempoSequence.toBeats(edit->getTransport().getPosition()).inBeats());
+                completion(juce::var(o));
+            })
+            .withNativeFunction("exportNativeEngineState", [this](const juce::Array<juce::var>&, auto completion)
+            {
+                edit->flushState();
+                auto xml = edit->state.createXml();
+                completion(juce::var(xml ? xml->toString() : juce::String()));
+            })
+            .withNativeFunction("importNativeEngineState", [this](const juce::Array<juce::var>& args, auto completion)
+            {
+                bool ok = false;
+                if (args.size() >= 1)
+                {
+                    if (auto xml = juce::parseXML(args[0].toString()))
+                    {
+                        auto vt = juce::ValueTree::fromXml(*xml);
+                        if (vt.isValid())
+                        {
+                            edit->state.copyPropertiesAndChildrenFrom(vt, &edit->getUndoManager());
+                            markDirty();
+                            ok = true;
+                        }
+                    }
+                }
+                completion(juce::var(ok));
+            })
+            .withNativeFunction("dispatchDocumentCommand", [this](const juce::Array<juce::var>& args, auto completion)
+            {
+                const juce::var res = args.size() >= 1
+                    ? NeuroModV3::Core::NeuroModV3CommandDsl::dispatchJsonCommand(*edit, args[0])
+                    : juce::var(false);
+                markDirty();
+                completion(res);
+            })
+            .withNativeFunction("executeDsl", [this](const juce::Array<juce::var>& args, auto completion)
+            {
+                const juce::String script = args.size() >= 1 ? args[0].toString() : juce::String();
+                const juce::String label = args.size() >= 2 ? args[1].toString() : "DSL Script";
+                const bool dryRun = args.size() >= 3 ? static_cast<bool>(args[2]) : false;
+                const juce::var res = NeuroModV3::Core::NeuroModV3CommandDsl::executeDslScript(*edit, script, label, dryRun);
+                if (!dryRun) markDirty();
+                completion(res);
+            })
+            .withNativeFunction("documentUndo", [this](const juce::Array<juce::var>&, auto completion)
+            {
+                const bool ok = edit->getUndoManager().undo();
+                markDirty();
+                completion(juce::var(ok));
+            })
+            .withNativeFunction("documentRedo", [this](const juce::Array<juce::var>&, auto completion)
+            {
+                const bool ok = edit->getUndoManager().redo();
+                markDirty();
+                completion(juce::var(ok));
+            })
+            .withNativeFunction("getDocumentSnapshot", [this](const juce::Array<juce::var>&, auto completion)
+            {
+                completion(NeuroModV3::Core::NeuroModV3CommandDsl::getDocumentSnapshot(*edit));
+            })
+            .withNativeFunction("logDebugMarker", [this](const juce::Array<juce::var>& args, auto completion)
+            {
+                const juce::String note = args.size() >= 1 ? args[0].toString() : "Manual Bug Tag";
+                const juce::String uiCtx = args.size() >= 2 ? juce::JSON::toString(args[1], false) : "{}";
+                auto& logger = NeuroModV3::RuntimeDiagnosticsLogger::getInstance();
+                auto& modHost = NeuroModV3::Core::NeuroModV3ModulationHost::getInstance();
+                const auto& tr = edit->getTransport();
+                const double bpm = edit->tempoSequence.getTempo(0) ? edit->tempoSequence.getTempo(0)->getBpm() : 174.0;
+                const double beat = edit->tempoSequence.toBeats(tr.getPosition()).inBeats();
+
+                logger.log("WARN", "BUG-TAG", "================ USER BUG TAG: " + note + " ================");
+                logger.log("INFO", "BUG-TAG",
+                    "DSP State: playing=" + juce::String(tr.isPlaying() ? 1 : 0)
+                    + " recording=" + juce::String(tr.isRecording() ? 1 : 0)
+                    + " bpm=" + juce::String(bpm, 2)
+                    + " beat=" + juce::String(beat, 2)
+                    + " xruns=" + juce::String(modHost.getXrunCount())
+                    + " maxCbMs=" + juce::String(modHost.getMaxCallbackMs(), 2)
+                    + "/" + juce::String(modHost.getLastBudgetMs(), 2));
+                logger.log("INFO", "BUG-TAG", "UI Context: " + uiCtx);
+
+                auto tracks = getUserAudioTracks();
+                for (int i = 0; i < tracks.size(); ++i)
+                {
+                    auto* t = tracks[i];
+                    juce::String plugNames;
+                    for (auto* p : t->pluginList.getPlugins())
+                        if (p != nullptr) plugNames << p->getName() << (p->isEnabled() ? "," : "(bypass),");
+                    const float db = t->getVolumePlugin() ? t->getVolumePlugin()->getVolumeDb() : 0.0f;
+                    logger.log("INFO", "BUG-TAG",
+                        "  Track[" + juce::String(i) + "] " + t->getName()
+                        + " vol=" + juce::String(db, 1) + "dB"
+                        + " mute=" + juce::String(t->isMuted(false) ? 1 : 0)
+                        + " solo=" + juce::String(t->isSolo(false) ? 1 : 0)
+                        + " plugs=[" + plugNames + "]");
+                }
+                completion(juce::var(true));
             })
             .withNativeFunction("saveTracktionEdit", [this](const juce::Array<juce::var>&, auto completion)
             {
@@ -2810,13 +3703,16 @@ public:
                                         sr = r->sampleRate;
                                 }
                                 edit->getUndoManager().beginNewTransaction("Edit Audio Clip");
-                                wc->setStart(te::TimePosition::fromSeconds(std::max(0.0, startSample / sr)), false, true);
+                                const double oldStartSec = wc->getPosition().getStart().inSeconds();
+                                const double newStartSec = std::max(0.0, startSample / sr);
+                                const double newLenSec = std::max(0.05, lengthSamples / sr);
+                                wc->setStart(te::TimePosition::fromSeconds(newStartSec), false, true);
                                 wc->setOffset(te::TimeDuration::fromSeconds(std::max(0.0, sourceOffsetSamples / sr)));
-                                wc->setLength(te::TimeDuration::fromSeconds(std::max(0.05, lengthSamples / sr)), true);
+                                wc->setLength(te::TimeDuration::fromSeconds(newLenSec), true);
                                 wc->setGainDB(juce::Decibels::gainToDecibels(std::max(0.0001f, gain)));
                                 wc->setFadeIn(te::TimeDuration::fromSeconds(std::max(0.0, fadeInSamples / sr)));
                                 wc->setFadeOut(te::TimeDuration::fromSeconds(std::max(0.0, fadeOutSamples / sr)));
-                                wc->setMuted(muted);
+                                te::AudioTrack* destTrack = tr;
                                 if (targetAudioTrackIdx >= 0)
                                 {
                                     constexpr int kAudioTrackOffset = 7;
@@ -2824,8 +3720,38 @@ public:
                                     ensureUserAudioTrackCount(teTrackIdx + 1);
                                     auto allTracks = getUserAudioTracks();
                                     if (teTrackIdx < allTracks.size() && allTracks[teTrackIdx] != tr)
+                                    {
                                         wc->moveTo(*allTracks[teTrackIdx]);
+                                        destTrack = allTracks[teTrackIdx];
+                                    }
                                 }
+                                const bool wasMoved = (std::abs(newStartSec - oldStartSec) > 0.01) || (destTrack != tr);
+                                bool finalMuted = muted;
+                                if (finalMuted && wasMoved && destTrack != nullptr)
+                                {
+                                    bool overlapsOther = false;
+                                    const double newEndSec = newStartSec + newLenSec;
+                                    for (auto* other : destTrack->getClips())
+                                    {
+                                        auto* owc = dynamic_cast<te::WaveAudioClip*>(other);
+                                        if (owc == nullptr || owc == wc) continue;
+                                        const double oStart = owc->getPosition().getStart().inSeconds();
+                                        const double oEnd = owc->getPosition().getEnd().inSeconds();
+                                        if (std::min(newEndSec, oEnd) - std::max(newStartSec, oStart) > 0.02)
+                                        {
+                                            overlapsOther = true;
+                                            break;
+                                        }
+                                    }
+                                    if (!overlapsOther)
+                                    {
+                                        finalMuted = false;
+                                        NeuroModV3::RuntimeDiagnosticsLogger::getInstance().log(
+                                            "INFO", "AudioClip",
+                                            "Auto-unmuted moved clip '" + wc->getName() + "' at " + juce::String(newStartSec, 2) + "s");
+                                    }
+                                }
+                                wc->setMuted(finalMuted);
                                 updated = true;
                                 break;
                             }
@@ -2852,6 +3778,7 @@ public:
                                 edit->getUndoManager().beginNewTransaction("Update Audio Clip");
                                 const double sr = o->hasProperty("sampleRate") && static_cast<double>(o->getProperty("sampleRate")) > 0.0
                                     ? static_cast<double>(o->getProperty("sampleRate")) : 44100.0;
+                                const double oldStartSec = wc->getPosition().getStart().inSeconds();
                                 if (o->hasProperty("startSample"))
                                     wc->setStart(te::TimePosition::fromSeconds(std::max(0.0, static_cast<double>(o->getProperty("startSample")) / sr)), false, true);
                                 if (o->hasProperty("lengthSamples"))
@@ -2868,6 +3795,31 @@ public:
                                     wc->setMuted(static_cast<bool>(o->getProperty("muted")));
                                 if (o->hasProperty("reversed"))
                                     wc->setIsReversed(static_cast<bool>(o->getProperty("reversed")));
+                                const double newStartSec = wc->getPosition().getStart().inSeconds();
+                                if (wc->isMuted() && std::abs(newStartSec - oldStartSec) > 0.01)
+                                {
+                                    bool overlapsOther = false;
+                                    const double newEndSec = wc->getPosition().getEnd().inSeconds();
+                                    for (auto* other : tr->getClips())
+                                    {
+                                        auto* owc = dynamic_cast<te::WaveAudioClip*>(other);
+                                        if (owc == nullptr || owc == wc) continue;
+                                        const double oStart = owc->getPosition().getStart().inSeconds();
+                                        const double oEnd = owc->getPosition().getEnd().inSeconds();
+                                        if (std::min(newEndSec, oEnd) - std::max(newStartSec, oStart) > 0.02)
+                                        {
+                                            overlapsOther = true;
+                                            break;
+                                        }
+                                    }
+                                    if (!overlapsOther)
+                                    {
+                                        wc->setMuted(false);
+                                        NeuroModV3::RuntimeDiagnosticsLogger::getInstance().log(
+                                            "INFO", "AudioClip",
+                                            "Auto-unmuted moved clip '" + wc->getName() + "' at " + juce::String(newStartSec, 2) + "s");
+                                    }
+                                }
                                 updated = true;
                                 break;
                             }
@@ -3127,19 +4079,104 @@ private:
         }
     }
 
+    bool armAudioTrackForRecording(int audioTrackIdx, bool armed, juce::String& outDeviceName, juce::String& outError)
+    {
+        if (!edit)
+        {
+            outError = "No active Tracktion Edit.";
+            return false;
+        }
+
+        // Ensure at least one audio input channel is open on the audio device manager
+        auto& dm = engine.getDeviceManager();
+        auto waveIns = dm.getWaveInputDevices();
+        te::WaveInputDevice* chosenWaveIn = nullptr;
+        for (auto* w : waveIns)
+        {
+            if (w != nullptr)
+            {
+                if (!w->isEnabled())
+                    w->setEnabled(true);
+                if (w->isEnabled())
+                {
+                    chosenWaveIn = w;
+                    break;
+                }
+            }
+        }
+
+        if (chosenWaveIn == nullptr)
+        {
+            outError = "No Audio Input Device enabled. Click Audio I/O to select a Microphone / ASIO / WASAPI input.";
+            return false;
+        }
+        outDeviceName = chosenWaveIn->getName();
+
+        // Ensure target audio track exists (index 7 + audioTrackIdx)
+        const int targetTeIdx = 7 + std::max(0, audioTrackIdx);
+        auto userTracks = getUserAudioTracks();
+        while (userTracks.size() <= targetTeIdx)
+        {
+            edit->insertNewAudioTrack(te::TrackInsertPoint(nullptr, userTracks.getLast()), nullptr);
+            userTracks = getUserAudioTracks();
+            if (auto* added = userTracks.getLast())
+                added->setName("Audio " + juce::String(userTracks.size() - 7));
+        }
+        auto* targetTrack = userTracks[targetTeIdx];
+        if (targetTrack == nullptr)
+        {
+            outError = "Target audio track unavailable.";
+            return false;
+        }
+
+        edit->getTransport().ensureContextAllocated();
+
+        bool assigned = false;
+        for (auto* inst : edit->getAllInputDevices())
+        {
+            if (inst != nullptr && &inst->getInputDevice() == chosenWaveIn)
+            {
+                if (armed)
+                {
+                    [[maybe_unused]] auto targetRes = inst->setTarget(targetTrack->itemID, true, nullptr);
+                    inst->setRecordingEnabled(targetTrack->itemID, true);
+                }
+                else
+                {
+                    inst->setRecordingEnabled(targetTrack->itemID, false);
+                }
+                assigned = true;
+                break;
+            }
+        }
+
+        if (!assigned)
+        {
+            outError = "Could not bind input device '" + outDeviceName + "' to " + targetTrack->getName() + ". Open Audio I/O to verify inputs.";
+            return false;
+        }
+        return true;
+    }
+
     void startSmoothPlay(std::optional<double> seekBeats = std::nullopt)
     {
         if (!edit) return;
+        // Cancel any pending 20 ms stopSmoothly() timer so rapid Pause->Play never kills playback!
+        ++transportOpGen;
         auto& transport = edit->getTransport();
         transport.ensureContextAllocated();
-        if (auto* ml = findMasterLimiter())
-            ml->snapToSilence();
+        const bool wasAlreadyPlaying = transport.isPlaying();
+        if (!wasAlreadyPlaying)
+        {
+            if (auto* ml = findMasterLimiter())
+                ml->snapToSilence();
+        }
         if (seekBeats.has_value())
         {
             const double bpmVal = edit->tempoSequence.getTempos()[0]->getBpm();
             transport.setPosition(te::TimePosition::fromSeconds(std::max(0.0, *seekBeats) * (60.0 / bpmVal)));
         }
-        if (!transport.isPlaying())
+        if (!wasAlreadyPlaying)
             transport.play(false);
         if (auto* ml = findMasterLimiter())
             ml->beginFadeIn();
@@ -3152,13 +4189,16 @@ private:
     void stopSmoothly(std::optional<double> seekBeatsAfterFade = std::nullopt)
     {
         if (!edit) return;
+        const uint64_t myGen = ++transportOpGen;
         if (auto* ml = findMasterLimiter())
             ml->beginFadeOut();
         // Wait 20 ms so the 12 ms master S-curve reaches exact 0.0000 BEFORE halting transport or seeking!
         juce::Component::SafePointer<NeuroModV3MainComponent> safeThis(this);
-        juce::Timer::callAfterDelay(20, [safeThis, seekBeatsAfterFade]()
+        juce::Timer::callAfterDelay(20, [safeThis, seekBeatsAfterFade, myGen]()
         {
             if (safeThis == nullptr || safeThis->edit == nullptr) return;
+            // Abort if a newer Play/Record command arrived during the 20 ms fade-out!
+            if (safeThis->transportOpGen.load(std::memory_order_acquire) != myGen) return;
             auto& transport = safeThis->edit->getTransport();
             transport.stop(true, false);
             safeThis->panicAllSynths();
@@ -3402,14 +4442,129 @@ private:
         }
     }
 
+    juce::String finalizeRecordedClipToTrack(const NeuroModV3::Core::NeuroModV3ModulationHost::ResampleResult& cap)
+    {
+        if (!edit || !cap.valid)
+            return {};
+
+        auto& modHost = NeuroModV3::Core::NeuroModV3ModulationHost::getInstance();
+        const juce::String mode = modHost.getLoopRecordMode();
+
+        edit->getUndoManager().beginNewTransaction("Record Audio Take " + juce::String(cap.takeNumber));
+        auto userTracks = getUserAudioTracks();
+        const int targetTeIdx = 7 + std::max(0, cap.targetAudioTrack);
+        while (userTracks.size() <= targetTeIdx)
+        {
+            edit->insertNewAudioTrack(te::TrackInsertPoint(nullptr, userTracks.getLast()), nullptr);
+            userTracks = getUserAudioTracks();
+            if (auto* added = userTracks.getLast())
+                added->setName("Audio " + juce::String(userTracks.size() - 7));
+        }
+
+        auto* targetTrack = userTracks[targetTeIdx];
+        if (targetTrack == nullptr)
+            return {};
+
+        // Handle loop record mode on previous takes from this recording session
+        if (!sessionRecordedClipIds.isEmpty() && (mode == "takes" || mode == "replace"))
+        {
+            for (int i = targetTrack->getClips().size() - 1; i >= 0; --i)
+            {
+                if (auto* wc = dynamic_cast<te::WaveAudioClip*>(targetTrack->getClips()[i]))
+                {
+                    if (sessionRecordedClipIds.contains(wc->itemID.toString()))
+                    {
+                        if (mode == "replace")
+                            wc->removeFromParent();
+                        else
+                            wc->setMuted(true); // 'takes' mode: mute previous takes so only latest take plays
+                    }
+                }
+            }
+            if (mode == "replace")
+                sessionRecordedClipIds.clear();
+        }
+
+        te::AudioFile af(engine, cap.file);
+        const double lenSec = af.isValid() ? af.getLength() : (static_cast<double>(cap.framesWritten) / 44100.0);
+        const auto startPos = edit->tempoSequence.toTime(te::BeatPosition::fromBeats(cap.startBeat));
+        te::ClipPosition clipPos{ { startPos, startPos + te::TimeDuration::fromSeconds(std::max(0.1, lenSec)) }, {} };
+        const juce::String clipName = "Take " + juce::String(cap.takeNumber) + " — " + cap.file.getFileNameWithoutExtension();
+        if (auto inserted = targetTrack->insertWaveClip(clipName, cap.file, clipPos, false))
+        {
+            // 5 ms anti-click micro-fades on recorded clip edges
+            inserted->setFadeIn(te::TimeDuration::fromSeconds(0.005));
+            inserted->setFadeOut(te::TimeDuration::fromSeconds(0.005));
+            const juce::String cid = inserted->itemID.toString();
+            sessionRecordedClipIds.add(cid);
+            NeuroModV3::RuntimeDiagnosticsLogger::getInstance().log(
+                "INFO", "Recording",
+                "Finalized " + clipName + " on " + targetTrack->getName()
+                    + " (mode=" + mode + ", " + juce::String(lenSec, 2) + "s, 5ms anti-click fades)");
+            return cid;
+        }
+        return {};
+    }
+
     void timerCallback() override
     {
         NeuroModV3::RuntimeDiagnosticsLogger::getInstance().drainRtEvents(64);
+        auto& modHost = NeuroModV3::Core::NeuroModV3ModulationHost::getInstance();
+        modHost.drainResampleCaptureToDisk();
+
+        if (edit != nullptr && webView != nullptr)
+        {
+            const bool recNow = modHost.isResampleCapturing();
+            if (recNow)
+            {
+                const auto& tr = edit->getTransport();
+                const double curBeat = edit->tempoSequence.toBeats(tr.getPosition()).inBeats();
+                // Detect loop wrap during live recording -> finalize pass & start next Take/Overdub/Replace pass!
+                if (tr.looping.get() && prevRecBeat > curBeat + 0.35)
+                {
+                    auto finishedPass = modHost.stopResampleCapture();
+                    if (finishedPass.valid)
+                    {
+                        finalizeRecordedClipToTrack(finishedPass);
+                        markDirty();
+                    }
+                    const int nextTake = finishedPass.takeNumber + 1;
+                    const auto nextFile = workspace.getAudioDir().getChildFile(
+                        "Resample_T" + juce::String(finishedPass.targetAudioTrack + 1)
+                            + "_Take" + juce::String(nextTake) + "_" + juce::String(juce::Time::currentTimeMillis()) + ".wav");
+                    modHost.beginResampleCapture(nextFile, finishedPass.targetAudioTrack, curBeat, nextTake);
+                }
+                prevRecBeat = curBeat;
+                webView->emitEventIfBrowserIsVisible("liveRecordingState", modHost.getLiveRecordingStateJson(curBeat));
+            }
+            else if (wasResampleCapturing)
+            {
+                auto* doneObj = new juce::DynamicObject();
+                doneObj->setProperty("active", false);
+                webView->emitEventIfBrowserIsVisible("liveRecordingState", juce::var(doneObj));
+            }
+            wasResampleCapturing = recNow;
+        }
         const bool playing = edit != nullptr && edit->getTransport().isPlaying();
         if (!webView || !edit)
         {
             wasTimerPlaying = playing;
             return;
+        }
+
+        // Drain lock-free Hardware MIDI Learn ring buffer BEFORE any silent-frame early return
+        {
+            NeuroModV3::Core::MidiLearnEvent mlEv{};
+            auto& mlBuf = NeuroModV3::Core::NeuroModV3ModulationHost::getInstance().getMidiLearnBuffer();
+            while (mlBuf.pop(mlEv))
+            {
+                auto* payload = new juce::DynamicObject();
+                payload->setProperty("type", mlEv.isCC ? "cc" : "note");
+                payload->setProperty("channel", static_cast<int>(mlEv.channel));
+                payload->setProperty("number", static_cast<int>(mlEv.number));
+                payload->setProperty("value", static_cast<int>(mlEv.value));
+                webView->emitEventIfBrowserIsVisible("midiLearnInput", juce::var(payload));
+            }
         }
 
         // Poll track levels directly so meters animate live even when stopped (MIDI audition, tails, live input)
@@ -3546,7 +4701,7 @@ private:
         const double bpm = edit->tempoSequence.getTempos()[0]->getBpm();
         const double posSec = transport.getPosition().inSeconds();
 
-        root->setProperty("version", "3.0.0");
+        root->setProperty("version", juce::String(ProjectInfo::versionString));
         root->setProperty("backend", "Tracktion Engine");
         root->setProperty("bpm", bpm);
         root->setProperty("isPlaying", transport.isPlaying());
@@ -3642,6 +4797,7 @@ private:
                 if (auto* wc = dynamic_cast<te::WaveAudioClip*>(c))
                 {
                     cObj->setProperty("type", "audio");
+                    cObj->setProperty("muted", wc->isMuted());
                     cObj->setProperty("autoTempo", wc->getAutoTempo());
                     cObj->setProperty("speedRatio", wc->getSpeedRatio());
                     cObj->setProperty("pitchChange", static_cast<double>(wc->getPitchChange()));
@@ -3702,7 +4858,7 @@ private:
         {
             auto* r = new juce::DynamicObject();
             r->setProperty("ok", true);
-            r->setProperty("version", "3.0.0");
+            r->setProperty("version", juce::String(ProjectInfo::versionString));
             r->setProperty("port", mcpBridge ? mcpBridge->getPort() : 0);
             r->setProperty("trackCount", tracks.size());
             r->setProperty("logFile", NeuroModV3::RuntimeDiagnosticsLogger::getInstance().getLogFilePath());
@@ -3720,6 +4876,16 @@ private:
         {
             NeuroModV3::RuntimeDiagnosticsLogger::getInstance().clearHistory();
             return juce::var(true);
+        }
+
+        if (method == "v3.execDsl")
+        {
+            const juce::String script = pObj ? pObj->getProperty("script").toString() : juce::String();
+            const juce::String label = (pObj && pObj->hasProperty("label")) ? pObj->getProperty("label").toString() : "MCP DSL";
+            const bool dryRun = pObj && static_cast<bool>(pObj->getProperty("dryRun"));
+            const juce::var res = NeuroModV3::Core::NeuroModV3CommandDsl::executeDslScript(*edit, script, label, dryRun);
+            if (!dryRun) markDirty();
+            return res;
         }
 
         if (method == "v3.batch")
@@ -4634,14 +5800,18 @@ private:
     mutable std::unordered_map<juce::String, std::unique_ptr<te::LevelMeasurer::Client>> meterClients;
     bool snapshotDirty{false};
     bool wasTimerPlaying{false};
+    std::atomic<uint64_t> transportOpGen{0};
+    bool wasResampleCapturing{false};
+    double prevRecBeat{0.0};
+    juce::StringArray sessionRecordedClipIds;
     bool masterMonitorMono{false};
 };
 
 class NeuroModV3Application : public juce::JUCEApplication
 {
 public:
-    const juce::String getApplicationName() override { return "NeuroMod v3 (Tracktion Engine)"; }
-    const juce::String getApplicationVersion() override { return "3.0.0"; }
+    const juce::String getApplicationName() override { return juce::String(ProjectInfo::projectName) + " (Tracktion Engine)"; }
+    const juce::String getApplicationVersion() override { return juce::String(ProjectInfo::versionString); }
 
     void initialise(const juce::String&) override
     {

@@ -1,5 +1,6 @@
 import React, { useState, useRef, useMemo, useCallback, useEffect, useSyncExternalStore } from 'react';
-import { MidiTrack, MidiNote } from '../core/MidiEngine';
+import { MidiTrack, MidiNote, midiEngine } from '../core/MidiEngine';
+import { computeStandardMidiRange, MIDI_OCTAVE_MIN, MIDI_OCTAVE_MAX } from '../core/MidiPitchRange';
 import { JuceBridge } from '../services/JuceBridge';
 import { contextMenuService } from '../services/ContextMenuService';
 import {
@@ -92,26 +93,52 @@ export const MidiEditorView: React.FC<MidiEditorViewProps> = ({
     }
   }, [initialTrackIndex, tracks.length]);
 
-  const [octaveOffset, setOctaveOffset] = useState<number>(2); // C2 - B4 default
-  const [visibleOctaves, setVisibleOctaves] = useState<number>(4); // 4 octaves = 48 keys for spacious range
+  const [octaveOffset, setOctaveOffset] = useState<number>(2); // C2 - B5 default
+  const [visibleOctaves, setVisibleOctaves] = useState<number>(4); // User-selectable 1..10 octaves
+  const [lockOctaveRange, setLockOctaveRange] = useState<boolean>(false);
   const [snapQuantize, setSnapQuantize] = useState<number>(0.25); // 16th notes (in beats)
-  const [tool, setTool] = useState<'select' | 'pencil' | 'knife' | 'erase'>('select');
+  const [tool, setTool] = useState<'select' | 'pencil' | 'knife' | 'erase' | 'pan'>('select');
   const [showGhostNotes, setShowGhostNotes] = useState<boolean>(true);
   const [selectedNoteIds, setSelectedNoteIds] = useState<Set<string>>(new Set());
 
-  // Auto-center octave range whenever selected track changes or receives notes
+  // Auto-center octave range whenever selected track changes (unless user locked their chosen range)
   useEffect(() => {
+    if (lockOctaveRange) return;
     const trk = tracks[selectedTrackIndex];
     if (trk && trk.notes && trk.notes.length > 0) {
       const pitches = trk.notes.map(n => n.note);
       const minP = Math.min(...pitches);
       const maxP = Math.max(...pitches);
       const centerP = Math.floor((minP + maxP) / 2);
-      // Center the visible octaves window around the track's note pitch center
-      const targetOctave = Math.max(0, Math.min(7, Math.floor(centerP / 12) - Math.floor(visibleOctaves / 2)));
+      const centerOct = Math.floor(centerP / 12) - 1;
+      const maxStart = Math.max(MIDI_OCTAVE_MIN, MIDI_OCTAVE_MAX - Math.min(10, visibleOctaves) + 1);
+      const targetOctave = Math.max(MIDI_OCTAVE_MIN, Math.min(maxStart, centerOct - Math.floor(visibleOctaves / 2)));
       setOctaveOffset(targetOctave);
     }
-  }, [selectedTrackIndex, tracks, visibleOctaves]);
+  }, [selectedTrackIndex, tracks, visibleOctaves, lockOctaveRange]);
+
+  // UX-P8-003: Active Loop Region synchronized bidirectionally with MidiArrangeView2 & midiEngine
+  const [loopState, setLoopState] = useState(() => {
+    const ts = midiEngine.getTransportState();
+    return {
+      enabled: ts.loopEnabled,
+      start: ts.loopStart ?? 0,
+      end: ts.loopEnd ?? 16,
+    };
+  });
+
+  useEffect(() => {
+    const unsub = midiEngine.subscribe('transport-change', (e: { data?: { loopEnabled?: boolean; loopStart?: number; loopEnd?: number } }) => {
+      if (e?.data) {
+        setLoopState({
+          enabled: Boolean(e.data.loopEnabled),
+          start: e.data.loopStart ?? 0,
+          end: e.data.loopEnd ?? 16,
+        });
+      }
+    });
+    return () => unsub();
+  }, []);
 
   // Scale & Key Snapping Overlay State
   const [activeScaleKey, setActiveScaleKey] = useState<number>(5); // Default F (5)
@@ -187,15 +214,22 @@ export const MidiEditorView: React.FC<MidiEditorViewProps> = ({
   });
 
   const matrixRef = useRef<HTMLDivElement>(null);
+  const gridScrollRef = useRef<HTMLDivElement>(null);
   const pianoKeysRef = useRef<HTMLDivElement>(null);
   const velocityLaneRef = useRef<HTMLDivElement>(null);
+  const gridPanRef = useRef<{ startX: number; startY: number; scrollLeft: number; scrollTop: number } | null>(null);
+  const [timelineScrollBeat, setTimelineScrollBeat] = useState<number>(0);
 
   const currentTrack = tracks[selectedTrackIndex] || tracks[0];
   const notes = currentTrack?.notes || [];
 
-  const startMidiNote = octaveOffset * 12;
-  const numKeys = visibleOctaves * 12;
-  const endMidiNote = startMidiNote + numKeys - 1;
+  // UX-P8-001: Strictly clamped Standard MIDI 0..127 (C-1..G9) pitch range
+  const midiRange = useMemo(
+    () => computeStandardMidiRange(octaveOffset, visibleOctaves, visibleOctaves >= 11),
+    [octaveOffset, visibleOctaves]
+  );
+  const startMidiNote = midiRange.startMidi;
+  const endMidiNote = midiRange.endMidi;
 
   // Visible pitch rows (supports Ableton/Bitwig-style Fold to Scale & Fold to Used Notes)
   const visiblePitches = useMemo<number[]>(() => {
@@ -221,10 +255,49 @@ export const MidiEditorView: React.FC<MidiEditorViewProps> = ({
     return map;
   }, [visiblePitches]);
 
-  // Grid sizing
-  const keyHeight = 16;
-  const pixelsPerBeat = 64;
+  // UX-P7-003: Dynamic Horizontal & Vertical Zoom + Expandable Timeline
+  const [keyHeight, setKeyHeight] = useState<number>(18);
+  const [pixelsPerBeat, setPixelsPerBeat] = useState<number>(64);
   const [totalBeats, setTotalBeats] = useState<number>(512);
+
+  const handleStartGridPan = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const scroller = gridScrollRef.current;
+    if (!scroller) return;
+    e.preventDefault();
+    gridPanRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      scrollLeft: scroller.scrollLeft,
+      scrollTop: scroller.scrollTop,
+    };
+
+    const onMove = (ev: MouseEvent) => {
+      if (!gridPanRef.current || !gridScrollRef.current) return;
+      const dx = ev.clientX - gridPanRef.current.startX;
+      const dy = ev.clientY - gridPanRef.current.startY;
+      gridScrollRef.current.scrollLeft = Math.max(0, gridPanRef.current.scrollLeft - dx);
+      gridScrollRef.current.scrollTop = Math.max(0, gridPanRef.current.scrollTop - dy);
+    };
+    const onUp = () => {
+      gridPanRef.current = null;
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }, []);
+
+  const handleGridWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
+    if (e.ctrlKey) {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      setPixelsPerBeat((prev) => Math.max(24, Math.min(180, Math.round(prev * factor))));
+    } else if (e.altKey) {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 2 : -2;
+      setKeyHeight((prev) => Math.max(12, Math.min(40, prev + delta)));
+    }
+  }, []);
 
   const handleAuditionKey = useCallback((pitch: number) => {
     // Strictly silence dissonant keys when Scale Lock (Drop) is active in MIDI Editor
@@ -1232,21 +1305,171 @@ export const MidiEditorView: React.FC<MidiEditorViewProps> = ({
             ))}
           </select>
 
-          {/* Octave Shift */}
-          <div className="flex items-center space-x-1 bg-black/40 px-2 py-0.5 rounded border border-gray-800 text-xs font-mono">
-            <span className="text-gray-400 text-[10px]">Range:</span>
+          {/* UX-P7-003: Shown Piano Roll Octaves Picker + H/V Zoom + Movable Grid Pan */}
+          <div className="flex flex-wrap items-center gap-1.5 bg-black/40 px-2 py-0.5 rounded border border-gray-800 text-xs font-mono">
+            <span className="text-gray-400 text-[10px]">Oct:</span>
             <button
-              onClick={() => setOctaveOffset(p => Math.max(0, p - 1))}
+              onClick={() => {
+                setLockOctaveRange(true);
+                setOctaveOffset(p => Math.max(MIDI_OCTAVE_MIN, p - 1));
+              }}
               className="px-1.5 py-0.5 hover:bg-cyan-900/50 text-cyan-300 rounded font-bold"
+              title="Shift piano roll down 1 octave (down to C-1 = MIDI 0)"
             >
               -
             </button>
-            <span className="text-cyan-200 font-bold px-1">C{octaveOffset} - B{octaveOffset + visibleOctaves - 1}</span>
+            <span className="text-cyan-200 font-bold px-0.5" title={`MIDI ${startMidiNote}–${endMidiNote}`}>
+              {midiRange.label}
+            </span>
             <button
-              onClick={() => setOctaveOffset(p => Math.min(7, p + 1))}
+              onClick={() => {
+                setLockOctaveRange(true);
+                const maxStart = Math.max(MIDI_OCTAVE_MIN, MIDI_OCTAVE_MAX - Math.min(10, visibleOctaves) + 1);
+                setOctaveOffset(p => Math.min(maxStart, p + 1));
+              }}
               className="px-1.5 py-0.5 hover:bg-cyan-900/50 text-cyan-300 rounded font-bold"
+              title="Shift piano roll up 1 octave (up to G9 = MIDI 127)"
             >
               +
+            </button>
+            <select
+              value={visibleOctaves}
+              onChange={(e) => {
+                const nextSpan = Number(e.target.value);
+                setLockOctaveRange(true);
+                setVisibleOctaves(nextSpan);
+                if (nextSpan >= 11) {
+                  setOctaveOffset(MIDI_OCTAVE_MIN);
+                } else {
+                  const maxStart = Math.max(MIDI_OCTAVE_MIN, MIDI_OCTAVE_MAX - nextSpan + 1);
+                  setOctaveOffset((prev) => Math.max(MIDI_OCTAVE_MIN, Math.min(prev, maxStart)));
+                }
+              }}
+              title="Choose number of piano roll octaves shown (Standard MIDI 0–127 = C-1 to G9)"
+              className="bg-[#121024] border border-cyan-800/60 rounded px-1 py-0.5 text-[10px] text-cyan-200 outline-none"
+            >
+              {[1, 2, 3, 4, 6, 8, 11].map((octs) => (
+                <option key={octs} value={octs}>
+                  {octs >= 11 ? 'All 128 (C-1–G9)' : `${octs} Oct`}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => setLockOctaveRange((v) => !v)}
+              title={lockOctaveRange ? 'Octave range locked (click to auto-center on track switch)' : 'Auto-center on track switch'}
+              className={`px-1 py-0.5 rounded text-[10px] ${
+                lockOctaveRange ? 'bg-cyan-600/30 text-cyan-200' : 'text-gray-500 hover:text-gray-300'
+              }`}
+            >
+              {lockOctaveRange ? '🔒' : '🔓'}
+            </button>
+
+            <span className="text-gray-700">|</span>
+
+            {/* Horizontal Zoom (H-Zoom) */}
+            <span className="text-gray-400 text-[10px]" title="Horizontal Zoom (or Ctrl+Wheel)">H:</span>
+            <button
+              type="button"
+              onClick={() => setPixelsPerBeat((p) => Math.max(24, p - 12))}
+              className="px-1 hover:bg-cyan-900/50 text-cyan-300 rounded font-bold"
+              title="Horizontal Zoom Out"
+            >
+              −
+            </button>
+            <input
+              type="range"
+              min={24}
+              max={180}
+              step={4}
+              value={pixelsPerBeat}
+              onChange={(e) => setPixelsPerBeat(Number(e.target.value))}
+              className="w-12 accent-cyan-400"
+              title={`Horizontal Zoom: ${pixelsPerBeat}px/beat (Ctrl+Wheel)`}
+            />
+            <button
+              type="button"
+              onClick={() => setPixelsPerBeat((p) => Math.min(180, p + 12))}
+              className="px-1 hover:bg-cyan-900/50 text-cyan-300 rounded font-bold"
+              title="Horizontal Zoom In"
+            >
+              +
+            </button>
+
+            {/* Vertical Zoom (V-Zoom) */}
+            <span className="text-gray-400 text-[10px]" title="Vertical Zoom (or Alt+Wheel)">V:</span>
+            <button
+              type="button"
+              onClick={() => setKeyHeight((h) => Math.max(12, h - 2))}
+              className="px-1 hover:bg-purple-900/50 text-purple-300 rounded font-bold"
+              title="Vertical Zoom Out"
+            >
+              −
+            </button>
+            <input
+              type="range"
+              min={12}
+              max={40}
+              step={1}
+              value={keyHeight}
+              onChange={(e) => setKeyHeight(Number(e.target.value))}
+              className="w-10 accent-purple-400"
+              title={`Vertical Zoom: ${keyHeight}px/row (Alt+Wheel)`}
+            />
+            <button
+              type="button"
+              onClick={() => setKeyHeight((h) => Math.min(40, h + 2))}
+              className="px-1 hover:bg-purple-900/50 text-purple-300 rounded font-bold"
+              title="Vertical Zoom In"
+            >
+              +
+            </button>
+
+            {/* Movable Grid Pan Tool + Timeline Scrub */}
+            <button
+              type="button"
+              onClick={() => setTool((t) => (t === 'pan' ? 'select' : 'pan'))}
+              title="Hand Pan Tool — drag anywhere on grid to move timeline & pitch (or Middle-Click Drag)"
+              className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                tool === 'pan'
+                  ? 'bg-emerald-500/30 border-emerald-400 text-emerald-200'
+                  : 'bg-gray-900 border-gray-700 text-gray-300 hover:border-emerald-500/50'
+              }`}
+            >
+              ✋ Pan
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={Math.max(32, totalBeats - 16)}
+              step={1}
+              value={Math.min(timelineScrollBeat, Math.max(32, totalBeats - 16))}
+              onChange={(e) => {
+                const beat = Number(e.target.value);
+                setTimelineScrollBeat(beat);
+                if (gridScrollRef.current) {
+                  gridScrollRef.current.scrollLeft = beat * pixelsPerBeat;
+                }
+              }}
+              title={`Move Grid Timeline (Bar ${Math.floor(timelineScrollBeat / 4) + 1})`}
+              className="w-16 accent-emerald-400"
+            />
+            <span className="text-[10px] text-emerald-300 font-bold">
+              B{Math.floor(timelineScrollBeat / 4) + 1}
+            </span>
+
+            {/* UX-P8-003: Synced Loop Indicator & Toggle */}
+            <button
+              type="button"
+              onClick={() => midiEngine.setLoop(!loopState.enabled)}
+              className={`px-1.5 py-0.5 rounded text-[10px] font-bold border transition ${
+                loopState.enabled
+                  ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+                  : 'bg-gray-900 border-gray-700 text-gray-400 hover:text-gray-200'
+              }`}
+              title={`Active Loop synced with Arrange: Bar ${Math.floor(loopState.start / 4) + 1}–${Math.max(Math.floor(loopState.start / 4) + 1, Math.ceil(loopState.end / 4))}`}
+            >
+              🔁 L:{Math.floor(loopState.start / 4) + 1}–{Math.max(Math.floor(loopState.start / 4) + 1, Math.ceil(loopState.end / 4))}
             </button>
           </div>
 
@@ -1651,11 +1874,19 @@ export const MidiEditorView: React.FC<MidiEditorViewProps> = ({
           })}
         </div>
 
-        {/* Scrollable Note Matrix Canvas / Grid */}
-        <div 
+        {/* Scrollable Note Matrix Canvas / Grid (UX-P7-003: Ctrl/Alt Wheel Zoom + Hand/Middle-Click Pan) */}
+        <div
+          ref={gridScrollRef}
           className="flex-1 overflow-auto custom-scrollbar relative"
+          onWheel={handleGridWheel}
+          onMouseDown={(e) => {
+            if (e.button === 1 || tool === 'pan') {
+              handleStartGridPan(e);
+            }
+          }}
           onScroll={(e) => {
             const target = e.currentTarget;
+            setTimelineScrollBeat(Math.round(target.scrollLeft / Math.max(1, pixelsPerBeat)));
             if (pianoKeysRef.current) {
               pianoKeysRef.current.scrollTop = target.scrollTop;
             }
@@ -1670,8 +1901,19 @@ export const MidiEditorView: React.FC<MidiEditorViewProps> = ({
           {/* Note Matrix Background Rows */}
           <div
             ref={matrixRef}
-            className={`relative ${tool === 'pencil' ? 'cursor-crosshair' : tool === 'erase' ? 'cursor-not-allowed' : 'cursor-default'}`}
-            onMouseDown={handleGridMouseDown}
+            className={`relative ${
+              tool === 'pan'
+                ? 'cursor-grab active:cursor-grabbing'
+                : tool === 'pencil'
+                ? 'cursor-crosshair'
+                : tool === 'erase'
+                ? 'cursor-not-allowed'
+                : 'cursor-default'
+            }`}
+            onMouseDown={(e) => {
+              if (e.button === 1 || tool === 'pan') return;
+              handleGridMouseDown(e);
+            }}
             style={{
               width: totalBeats * pixelsPerBeat,
               height: visiblePitches.length * keyHeight,
@@ -1712,6 +1954,75 @@ export const MidiEditorView: React.FC<MidiEditorViewProps> = ({
                 <span className="text-[9px] font-mono text-cyan-500/80 pl-1 select-none">Bar {bar + 1}</span>
               </div>
             ))}
+
+            {/* UX-P8-003: Synced Active Loop Selection Overlay & Draggable Handles (Synced with Arrange) */}
+            {loopState.end > loopState.start && (
+              <div
+                className={`absolute top-0 bottom-0 pointer-events-none z-10 border-x ${
+                  loopState.enabled
+                    ? 'bg-emerald-400/10 border-emerald-400/70'
+                    : 'bg-slate-400/5 border-slate-500/35 border-dashed'
+                }`}
+                style={{
+                  left: loopState.start * pixelsPerBeat,
+                  width: Math.max(8, (loopState.end - loopState.start) * pixelsPerBeat),
+                }}
+              >
+                {/* Top draggable loop brace bar */}
+                <div
+                  className={`pointer-events-auto h-3.5 w-full flex items-center justify-between px-1 text-[8px] font-mono font-bold select-none ${
+                    loopState.enabled
+                      ? 'bg-emerald-500/40 text-emerald-100 border-b border-emerald-400/70'
+                      : 'bg-slate-700/40 text-slate-300 border-b border-slate-500/40'
+                  }`}
+                  title="Active Loop Region (synced with MIDI Arrange) — drag edges to resize"
+                >
+                  <div
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                      const startX = e.clientX;
+                      const origStart = loopState.start;
+                      const onMove = (ev: MouseEvent) => {
+                        const deltaBeats = Math.round((ev.clientX - startX) / pixelsPerBeat);
+                        const nextStart = Math.max(0, Math.min(loopState.end - 1, origStart + deltaBeats));
+                        midiEngine.setLoopRegion(nextStart, loopState.end);
+                      };
+                      const onUp = () => {
+                        window.removeEventListener('mousemove', onMove);
+                        window.removeEventListener('mouseup', onUp);
+                      };
+                      window.addEventListener('mousemove', onMove);
+                      window.addEventListener('mouseup', onUp);
+                    }}
+                    className="w-2.5 h-full cursor-ew-resize bg-emerald-300/70 hover:bg-emerald-200 rounded-l"
+                    title="Drag loop start"
+                  />
+                  <span className="truncate px-1">
+                    {loopState.enabled ? '🔁 LOOP' : 'LOOP (OFF)'} {Math.floor(loopState.start / 4) + 1}–{Math.ceil(loopState.end / 4)}
+                  </span>
+                  <div
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                      const startX = e.clientX;
+                      const origEnd = loopState.end;
+                      const onMove = (ev: MouseEvent) => {
+                        const deltaBeats = Math.round((ev.clientX - startX) / pixelsPerBeat);
+                        const nextEnd = Math.max(loopState.start + 1, origEnd + deltaBeats);
+                        midiEngine.setLoopRegion(loopState.start, nextEnd);
+                      };
+                      const onUp = () => {
+                        window.removeEventListener('mousemove', onMove);
+                        window.removeEventListener('mouseup', onUp);
+                      };
+                      window.addEventListener('mousemove', onMove);
+                      window.addEventListener('mouseup', onUp);
+                    }}
+                    className="w-2.5 h-full cursor-ew-resize bg-emerald-300/70 hover:bg-emerald-200 rounded-r"
+                    title="Drag loop end"
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Playhead Marker (isolated GPU layer) */}
             <PlayheadCursor

@@ -6,6 +6,7 @@ import {
   type TracktionClipInfo,
   type TracktionPluginParamInfo,
 } from '../services/JuceBridge';
+import { DslCommandConsoleModal } from './tracktion/DslCommandConsoleModal';
 
 interface TracktionEngineDeckProps {
   onLog?: (msg: string, type?: 'info' | 'error' | 'success') => void;
@@ -24,7 +25,7 @@ const PREVIEW_SNAPSHOT: TracktionEditSnapshot = {
   tracks: [
     { index: 0, id: 't0', name: 'Kick', muted: false, solo: false, frozen: false, volumeDb: 0, pan: 0, peakL: 0, peakR: 0, plugins: [{ index: 0, id: 'p0', name: 'NeuroMod DrumSampler', type: 'neuromod_drumsampler', enabled: true }], clips: [] },
     { index: 1, id: 't1', name: 'Snare', muted: false, solo: false, frozen: false, volumeDb: 0, pan: 0, peakL: 0, peakR: 0, plugins: [{ index: 0, id: 'p1', name: 'NeuroMod DrumSampler', type: 'neuromod_drumsampler', enabled: true }], clips: [] },
-    { index: 2, id: 't2', name: 'Breaks', muted: false, solo: false, frozen: false, volumeDb: 0, pan: 0, peakL: 0, peakR: 0, plugins: [{ index: 0, id: 'p2', name: 'NeuroMod DrumSampler', type: 'neuromod_drumsampler', enabled: true }], clips: [{ id: 'c-amen', name: 'Amen_174.wav', startBeat: 0, lengthBeats: 8, type: 'audio', autoTempo: true, speedRatio: 1.0, pitchChange: 0 }] },
+    { index: 2, id: 't2', name: 'Breaks', muted: false, solo: false, frozen: false, volumeDb: 0, pan: 0, peakL: 0, peakR: 0, plugins: [{ index: 0, id: 'p2', name: 'NeuroMod BreakSlicer Pro', type: 'neuromod_breakslicer', enabled: true }], clips: [{ id: 'c-amen', name: 'Amen_174.wav', startBeat: 0, lengthBeats: 8, type: 'audio', autoTempo: true, speedRatio: 1.0, pitchChange: 0 }] },
     { index: 3, id: 't3', name: 'SubLock 808', muted: false, solo: false, frozen: false, volumeDb: 0, pan: 0, peakL: 0, peakR: 0, plugins: [{ index: 0, id: 'p3', name: 'NeuroMod SubLock 808', type: 'neuromod_sublock808', enabled: true }], clips: [] },
     { index: 4, id: 't4', name: 'NeuroReese', muted: false, solo: false, frozen: false, volumeDb: 0, pan: 0, peakL: 0, peakR: 0, plugins: [{ index: 0, id: 'p4', name: 'NeuroMod NeuroReese', type: 'neuromod_neuroreese', enabled: true }], clips: [] },
     { index: 5, id: 't5', name: 'Liquid Pads', muted: false, solo: false, frozen: false, volumeDb: 0, pan: 0, peakL: 0, peakR: 0, plugins: [{ index: 0, id: 'p5', name: 'NeuroMod LiquidVerve', type: 'neuromod_liquidverve', enabled: true }], clips: [] },
@@ -38,8 +39,11 @@ const TE_PLUGIN_CATALOG = [
   { type: 'neuromod_neuroreese', label: '⚡ NeuroMod NeuroReese' },
   { type: 'neuromod_liquidverve', label: '🎹 NeuroMod LiquidVerve' },
   { type: 'neuromod_drumsampler', label: '🥁 NeuroMod DrumSampler' },
+  { type: 'neuromod_breakslicer', label: '🔪 NeuroMod BreakSlicer Pro (S950/Camo)' },
+  { type: 'neuromod_mackie_bus', label: '🔥 NeuroMod Mackie Bus Overdrive' },
   { type: 'neuromod_livelooper', label: '🔁 NeuroMod Live Looper' },
   { type: 'neuromod_channeleq', label: '🎚️ NeuroMod Channel EQ' },
+  { type: 'neuromod_telemetry_tap', label: '📊 NeuroMod Chaos & Telemetry Tap' },
   { type: '4bandeq', label: '🎚️ TE 4-Band EQ' },
   { type: 'comp', label: '🗜️ TE Compressor' },
   { type: 'reverb', label: '🌊 TE Reverb' },
@@ -63,6 +67,15 @@ const MOCK_AUTO_GUI_PARAMS: Record<string, TracktionPluginParamInfo[]> = {
     { id: 'cutoff', name: 'Cutoff Hz', value: 1200, min: 60, max: 16000, defaultValue: 1200, label: '1200 Hz' },
     { id: 'detune', name: 'Detune', value: 0.35, min: 0, max: 1, defaultValue: 0.35, label: '35%' },
     { id: 'drive', name: 'Drive', value: 0.4, min: 0, max: 1, defaultValue: 0.4, label: '40%' },
+  ],
+  neuromod_breakslicer: [
+    { id: 'camoHpfHz', name: 'Camouflage HPF Hz', value: 110, min: 0, max: 450, defaultValue: 0, label: '110 Hz' },
+    { id: 'camoMonoFold', name: 'Camouflage Mono Fold', value: 0.35, min: 0, max: 1, defaultValue: 0, label: '35%' },
+    { id: 'vintageMode', name: 'Vintage Sampler (0=Off,1=S950,2=S3000XL)', value: 1, min: 0, max: 2, defaultValue: 0, label: 'S950' },
+  ],
+  neuromod_mackie_bus: [
+    { id: 'drive', name: 'Console Drive', value: 0.35, min: 0, max: 1, defaultValue: 0.3, label: '35%' },
+    { id: 'mix', name: 'Wet Mix', value: 0.25, min: 0, max: 1, defaultValue: 0, label: '25%' },
   ],
 };
 
@@ -88,6 +101,9 @@ export const TracktionEngineDeck: React.FC<TracktionEngineDeckProps> = ({ onLog 
   const [autoGuiParams, setAutoGuiParams] = useState<TracktionPluginParamInfo[]>([]);
   const [mcpStatus, setMcpStatus] = useState<{ running: boolean; port: number; writesEnabled: boolean } | null>(null);
   const [lastMcpSummary, setLastMcpSummary] = useState<string>('');
+  const [dslOpen, setDslOpen] = useState<boolean>(false);
+  const [tempoBeatDraft, setTempoBeatDraft] = useState<string>('16');
+  const [tempoBpmDraft, setTempoBpmDraft] = useState<string>('174');
 
   const jb = JuceBridge.getInstance();
   const isInteractive = isLiveTracktion || testBenchMode;
@@ -322,6 +338,55 @@ export const TracktionEngineDeck: React.FC<TracktionEngineDeckProps> = ({ onLog 
           >
             🎛️ Audio I/O
           </button>
+          <button
+            type="button"
+            onClick={() => setDslOpen(true)}
+            className="px-2 py-1 rounded bg-cyan-950/80 hover:bg-cyan-800 border border-cyan-500/50 text-cyan-200 font-bold"
+            title="Open MAGDA-Style Symbolic Command DSL & Undo Inspector"
+          >
+            ⌘ DSL Console
+          </button>
+          <div className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#0c0e1a] border border-slate-700/80">
+            <span className="text-[9px] text-slate-400">Tempo@Beat</span>
+            <input
+              type="number"
+              value={tempoBeatDraft}
+              onChange={(e) => setTempoBeatDraft(e.target.value)}
+              className="w-10 px-1 py-0.5 bg-slate-950 border border-slate-700 rounded text-[10px] text-cyan-200 text-center"
+              title="Beat position for tempo change"
+            />
+            <input
+              type="number"
+              value={tempoBpmDraft}
+              onChange={(e) => setTempoBpmDraft(e.target.value)}
+              className="w-12 px-1 py-0.5 bg-slate-950 border border-slate-700 rounded text-[10px] text-emerald-200 text-center"
+              title="Target BPM"
+            />
+            <button
+              type="button"
+              disabled={!isLiveTracktion}
+              onClick={() => {
+                const b = Number(tempoBeatDraft) || 0;
+                const bpm = Number(tempoBpmDraft) || 174;
+                void jb.addTracktionTempoChange(b, bpm).then(() => {
+                  onLog?.(`⏱️ Added Tracktion tempo point: ${bpm} BPM @ beat ${b}`, 'success');
+                  void refreshSnapshot();
+                });
+              }}
+              className="px-1.5 py-0.5 rounded bg-emerald-900/70 hover:bg-emerald-700 text-emerald-100 disabled:opacity-40"
+              title="Insert tempo map change in Tracktion Edit"
+            >
+              +BPM
+            </button>
+          </div>
+          <DslCommandConsoleModal
+            isOpen={dslOpen}
+            onClose={() => {
+              setDslOpen(false);
+              void refreshSnapshot();
+            }}
+            onLog={onLog}
+          />
           <button
             type="button"
             disabled={!isLiveTracktion}

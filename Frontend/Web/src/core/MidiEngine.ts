@@ -157,7 +157,7 @@ export class MidiEngine {
   private dirtyTrackIds: Set<string> = new Set();
   private batchDepth = 0;
   private clockRepeatId: number | null = null;
-  private transportService: TransportService = new TransportService({ bpm: 140 });
+  private transportService: TransportService = new TransportService({ bpm: 174 });
   private busRoutingService: TrackBusRoutingService = new TrackBusRoutingService();
   private audioInitPromise: Promise<void> | null = null;
   private audioInitialized = false;
@@ -179,7 +179,7 @@ export class MidiEngine {
       loopStart: 0,
       loopEnd: 16,
       loopEnabled: true,
-      bpm: 140,
+      bpm: 174,
       timeSignature: [4, 4],
       swing: 0,
       metronomeEnabled: false,
@@ -323,16 +323,41 @@ export class MidiEngine {
         this.masterGain.gain.rampTo(0.7, 0.012);
       } catch (_) {}
     }
-    Tone.Transport.start();
+
+    // AUDIO-FIX-003: Explicitly seek Tone.Transport to currentTime before start()
+    // so Pause -> Play resumes at the exact beat without drifting or restarting at 0.
+    try {
+      const resumeSec = Math.max(0, (this.transport.currentTime / Math.max(1, this.transport.bpm)) * 60);
+      Tone.Transport.seconds = resumeSec;
+      Tone.Transport.start();
+    } catch (_) {
+      this.transport.isPlaying = false;
+      this.emit('transport-change', { ...this.transport }, 'transport');
+      return;
+    }
+
     this.transport.isPlaying = true;
     this.emit('transport-change', { ...this.transport }, 'transport');
 
-    // Notify native C++ engine of transport play state
+    // Notify native C++ engine of transport play state (flush sequence first so sequenceSlots is never empty)
     try {
       const bridge = JuceBridge.getInstance();
       if (bridge.isNative()) {
-        void bridge.setTransportState(true, this.transport.bpm, this.transport.currentTime);
+        const nativeTracks = Array.from(this.tracks.values());
+        if (nativeTracks.some((t) => t.notes && t.notes.length > 0)) {
+          const payload = nativeTracks.map((t, idx) => ({
+            channel: t.channel || idx + 1,
+            notes: (t.notes || []).map((n) => ({
+              pitch: n.note,
+              velocity: n.velocity ?? 100,
+              startStep: (n.start || 0) * 4,
+              lengthSteps: Math.max(0.25, (n.duration || 0.25) * 4),
+            })),
+          }));
+          void bridge.syncArrangeGridToNative(payload);
+        }
         void bridge.setLoopRegion(this.transport.loopEnabled, this.transport.loopStart, this.transport.loopEnd);
+        void bridge.setTransportState(true, this.transport.bpm, this.transport.currentTime);
       }
     } catch (_) {}
   }
@@ -459,9 +484,17 @@ export class MidiEngine {
 
   public setLoop(enabled: boolean): void {
     this.transport.loopEnabled = enabled;
+    const outOfBounds =
+      enabled &&
+      this.transport.isPlaying &&
+      (this.transport.currentTime < this.transport.loopStart || this.transport.currentTime >= this.transport.loopEnd);
+    if (outOfBounds) {
+      this.syncTransportPosition(this.transport.loopStart);
+      this.emit('time-change', { currentTime: this.transport.loopStart }, 'transport');
+    }
     const bridge = JuceBridge.getInstance();
     if (bridge.isNative()) {
-      void bridge.setLoopRegion(this.transport.loopEnabled, this.transport.loopStart, this.transport.loopEnd);
+      void bridge.setLoopRegion(this.transport.loopEnabled, this.transport.loopStart, this.transport.loopEnd, outOfBounds);
     }
     try {
       if (this.audioInitialized && Tone.Transport) {
@@ -469,6 +502,9 @@ export class MidiEngine {
         if (enabled) {
           Tone.Transport.loopStart = (this.transport.loopStart / this.transport.bpm) * 60;
           Tone.Transport.loopEnd = (this.transport.loopEnd / this.transport.bpm) * 60;
+          if (outOfBounds) {
+            Tone.Transport.seconds = (this.transport.loopStart / this.transport.bpm) * 60;
+          }
         }
       }
     } catch (_) {}
@@ -480,9 +516,17 @@ export class MidiEngine {
     const end = Math.max(start + 0.5, Math.max(startBeats, endBeats));
     this.transport.loopStart = start;
     this.transport.loopEnd = end;
+    const outOfBounds =
+      this.transport.loopEnabled &&
+      this.transport.isPlaying &&
+      (this.transport.currentTime < start || this.transport.currentTime >= end);
+    if (outOfBounds) {
+      this.syncTransportPosition(start);
+      this.emit('time-change', { currentTime: start }, 'transport');
+    }
     const bridge = JuceBridge.getInstance();
     if (bridge.isNative()) {
-      void bridge.setLoopRegion(this.transport.loopEnabled, start, end);
+      void bridge.setLoopRegion(this.transport.loopEnabled, start, end, outOfBounds);
     }
 
     try {
@@ -490,6 +534,9 @@ export class MidiEngine {
         Tone.Transport.loopStart = (start / this.transport.bpm) * 60;
         Tone.Transport.loopEnd = (end / this.transport.bpm) * 60;
         Tone.Transport.loop = true;
+        if (outOfBounds) {
+          Tone.Transport.seconds = (start / this.transport.bpm) * 60;
+        }
       }
     } catch (_) {}
     this.emit('transport-change', { ...this.transport }, 'transport');

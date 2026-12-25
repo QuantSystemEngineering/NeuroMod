@@ -4,6 +4,7 @@
  * Tab 2: Reference Track "DNA Transfer" (Drop WAV/MP3 -> extract Energy Markers, 4-Band Tonal Target & LUFS).
  */
 import React, { useMemo, useState } from 'react';
+import { DetachableModalFrame } from './windows/DetachableModalFrame';
 import type { MidiTrack } from '../core/MidiEngine';
 import { telemetryService } from '../services/TelemetryService';
 import {
@@ -90,8 +91,8 @@ export const AiMixCriticModal: React.FC<AiMixCriticModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[9990] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 font-mono">
-      <div className="w-full max-w-2xl bg-[#0b101d] border border-cyan-500/50 rounded-xl shadow-2xl overflow-hidden text-slate-100">
+    <DetachableModalFrame id="ai-mix-critic" title="AI Mix Critic & Reference DNA" icon="🧠" isOpen={isOpen} onClose={onClose} defaultWidth={720} defaultHeight={600} zIndex={9990}>
+      <div className="w-full bg-[#0b101d] font-mono text-slate-100">
         {/* Header */}
         <div className="px-4 py-3 bg-gradient-to-r from-cyan-950/90 to-purple-950/90 border-b border-cyan-500/30 flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -285,6 +286,6 @@ export const AiMixCriticModal: React.FC<AiMixCriticModalProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </DetachableModalFrame>
   );
 };

@@ -447,6 +447,74 @@ int main()
                      "MasterFilter & ModulationMatrix MasterFilterCutoff + MasterDistortion process audio accurately");
     }
 
+    // =========================================================================
+    // [GDAW-003 & GDAW-004] Source Direct Breakbeat Micro-Editor & Vintage DSP
+    // =========================================================================
+    std::cout << "\n--- [GDAW-003/004] Breakbeat Micro-Editor, Phase Camouflage & Hardware Coloration ---\n";
+    {
+        DSGNRG::DSP::SpectralBreakSlicer slicer;
+        constexpr int64_t len = 16384;
+        std::vector<float> bufL(len, 0.0f), bufR(len, 0.0f);
+        for (int64_t i = 0; i < len; ++i)
+        {
+            const float phase = static_cast<float>(i) * 0.05f;
+            bufL[static_cast<size_t>(i)] = 0.6f * std::sin(phase);
+            bufR[static_cast<size_t>(i)] = -0.6f * std::sin(phase); // Opposite polarity to test mono fold
+        }
+        const float* ptrs[2] = { bufL.data(), bufR.data() };
+        VERIFY_CHECK(slicer.analyze(ptrs, 2, len, 48000.0), "GDAW-003: SpectralBreakSlicer analyzes stereo break");
+
+        // Enable per-slice tight decay, start offset, micro-pitch + phase camouflage + S950 mode
+        slicer.setSliceMicroEdit(0, 64, 0.015f, 3.0f);
+        slicer.setPhaseCamouflage(130.0f, 1.0f);
+        slicer.setVintageSamplerMode(DSGNRG::DSP::VintageSamplerMode::S950, 22050.0f, 9500.0f, 0.35f);
+        slicer.noteOn(12, 36, 1.0f);
+
+        std::vector<float> outL(1024, 0.0f), outR(1024, 0.0f);
+        float* outPtrs[2] = { outL.data(), outR.data() };
+        slicer.renderNextBlock(outPtrs, 2, 0, 1024);
+
+        bool allFinite = true;
+        float earlyPeak = 0.0f, latePeak = 0.0f;
+        for (int i = 0; i < 1024; ++i)
+        {
+            if (!std::isfinite(outL[i]) || !std::isfinite(outR[i])) allFinite = false;
+            if (i < 128) earlyPeak = std::max(earlyPeak, std::abs(outL[i]));
+            if (i > 900) latePeak = std::max(latePeak, std::abs(outL[i]));
+        }
+        VERIFY_CHECK(allFinite && latePeak <= earlyPeak + 1e-4f,
+                     "GDAW-003: Per-slice decay, micro-pitch, phase camouflage & S950 stage render finite decaying audio");
+
+        // GDAW-004: AkaiSamplerStage Bypass bit-transparency & S950 quantization
+        DSGNRG::DSP::AkaiSamplerStage akai;
+        akai.prepare(48000.0);
+        float aL = 0.314159f, aR = -0.271828f;
+        akai.setMode(DSGNRG::DSP::VintageSamplerMode::Bypass);
+        akai.processStereo(aL, aR);
+        VERIFY_CHECK(aL == 0.314159f && aR == -0.271828f,
+                     "GDAW-004: AkaiSamplerStage Bypass mode is strictly bit-transparent");
+
+        // GDAW-004: MackieConsoleOverdriveStage 4x oversampled saturation & near-zero DC offset
+        DSGNRG::DSP::MackieConsoleOverdriveStage mackie;
+        mackie.prepare(48000.0);
+        mackie.setDrive(0.85f);
+        double dcSum = 0.0;
+        float maxOut = 0.0f;
+        bool mackieFinite = true;
+        for (int i = 0; i < 4096; ++i)
+        {
+            float mL = 0.75f * std::sin(2.0f * 3.14159265f * 110.0f * static_cast<float>(i) / 48000.0f);
+            float mR = mL;
+            mackie.processStereo(mL, mR);
+            if (!std::isfinite(mL) || !std::isfinite(mR)) mackieFinite = false;
+            if (i >= 1024) dcSum += static_cast<double>(mL);
+            maxOut = std::max(maxOut, std::abs(mL));
+        }
+        const double meanDc = std::abs(dcSum / 3072.0);
+        VERIFY_CHECK(mackieFinite && maxOut > 0.1f && maxOut <= 1.1f && meanDc < 0.01,
+                     "GDAW-004: MackieConsoleOverdriveStage 4x oversampled saturation has near-zero DC offset");
+    }
+
     std::cout << "\n======================================================================\n";
     std::cout << "SUMMARY: " << g_passed << " passed, " << g_failed << " failed.\n";
     std::cout << "======================================================================\n";

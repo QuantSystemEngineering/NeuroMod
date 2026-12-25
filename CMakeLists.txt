@@ -473,6 +473,36 @@ if(ENABLE_TESTING)
         $<$<BOOL:${WIN32}>:JUCE_USE_WINDOWS_MEDIA_FORMAT=1>
     )
     add_test(NAME test_mixer_and_dsp COMMAND test_mixer_and_dsp)
+
+    # ARCH-P12-004: Mandatory 4-Second Headless Audio-Contract Regression Test (Zero UI headers)
+    add_executable(test_headless_audio_contract
+        Tests/Verification/test_headless_audio_contract.cpp
+    )
+    target_link_libraries(test_headless_audio_contract PRIVATE
+        dsgnrg_engine
+        DSGNRGCore
+        juce::juce_core
+        juce::juce_events
+        juce::juce_data_structures
+        juce::juce_audio_basics
+        juce::juce_audio_processors
+        juce::juce_audio_formats
+        juce::juce_dsp
+    )
+    target_include_directories(test_headless_audio_contract PRIVATE
+        Source
+        Source/Core
+        Source/DSP
+        Source/Audio
+        Source/JuceLibraryCode
+    )
+    target_compile_definitions(test_headless_audio_contract PRIVATE
+        DSGNRG_STATIC_LIB=1
+        DSGNRG_HEADLESS=1
+        JUCE_USE_MP3AUDIOFORMAT=1
+        $<$<BOOL:${WIN32}>:JUCE_USE_WINDOWS_MEDIA_FORMAT=1>
+    )
+    add_test(NAME test_headless_audio_contract COMMAND test_headless_audio_contract)
 endif()
 
 # Development targets

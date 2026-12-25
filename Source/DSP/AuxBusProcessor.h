@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cmath>
 #include <vector>
+#include "VintageHardwareColoration.h"
 
 namespace DSGNRG::DSP
 {
@@ -56,6 +57,7 @@ public:
         spec.numChannels = 2;
         reverb.prepare(spec);
         updateReverbParams(fxParam[1].load(std::memory_order_relaxed));
+        mackieConsoleStage.prepare(sampleRate);
 
         reset();
     }
@@ -71,6 +73,7 @@ public:
         delayLpL = delayLpR = 0.0f;
         sidechainEnv = 0.0f;
         reverb.reset();
+        mackieConsoleStage.reset();
     }
 
     void setAuxReturnState(int auxIdx, float volume, bool isMuted, bool isSolo, float paramVal) noexcept
@@ -213,32 +216,38 @@ public:
             return returnGain[static_cast<size_t>(idx)].load(std::memory_order_relaxed) > 1.0e-5f;
         };
 
-        // 1. AUX 1: Parallel Drum Crush / Asymmetric Tape Saturation + Warmth LPF
+        // 1. AUX 1: Parallel Drum Crush / GDAW-004 4x Oversampled Mackie Console Overdrive + Warmth LPF
         {
             auto& buf = auxBuffers[0];
             float* l = buf.getWritePointer(0);
             float* r = buf.getWritePointer(1);
-            const float driveNorm = juce::jlimit(0.0f, 1.0f, fxParam[0].load(std::memory_order_relaxed) / 100.0f);
-            const float drive = 1.5f + driveNorm * 9.5f;
-            const float makeup = 0.65f / std::sqrt(drive * 0.5f);
-            constexpr float lpAlpha = 0.42f; // Gentle warmth roll-off
+            // PERF-P11-003: Idle-bus silence fast-path skips 4x oversampling when AUX 1 input is strictly silent
+            float maxIn = std::max(std::abs(crushLpL), std::abs(crushLpR));
+            for (int i = 0; i < n && maxIn <= 1.0e-7f; i += 4)
+                maxIn = std::max(maxIn, std::max(std::abs(l[i]), std::abs(r[i])));
 
-            for (int i = 0; i < n; ++i)
+            if (maxIn > 1.0e-7f)
             {
-                const float xL = l[i] * drive + 0.08f * l[i] * l[i];
-                const float xR = r[i] * drive + 0.08f * r[i] * r[i];
-                const float satL = std::tanh(xL) * makeup;
-                const float satR = std::tanh(xR) * makeup;
-                crushLpL = crushLpL + lpAlpha * (satL - crushLpL);
-                crushLpR = crushLpR + lpAlpha * (satR - crushLpR);
-                l[i] = crushLpL;
-                r[i] = crushLpR;
-            }
-            if (isAuxActive(0))
-            {
-                const float g = returnGain[0].load(std::memory_order_relaxed);
-                masterBuf.addFrom(0, 0, buf, 0, 0, n, g);
-                masterBuf.addFrom(1, 0, buf, 1, 0, n, g);
+                const float driveNorm = juce::jlimit(0.0f, 1.0f, fxParam[0].load(std::memory_order_relaxed) / 100.0f);
+                mackieConsoleStage.setDrive(driveNorm);
+                constexpr float lpAlpha = 0.48f; // Subtle console warmth roll-off
+
+                for (int i = 0; i < n; ++i)
+                {
+                    float sL = l[i];
+                    float sR = r[i];
+                    mackieConsoleStage.processStereo(sL, sR);
+                    crushLpL = crushLpL + lpAlpha * (sL - crushLpL);
+                    crushLpR = crushLpR + lpAlpha * (sR - crushLpR);
+                    l[i] = crushLpL;
+                    r[i] = crushLpR;
+                }
+                if (isAuxActive(0))
+                {
+                    const float g = returnGain[0].load(std::memory_order_relaxed);
+                    masterBuf.addFrom(0, 0, buf, 0, 0, n, g);
+                    masterBuf.addFrom(1, 0, buf, 1, 0, n, g);
+                }
             }
         }
 
@@ -339,6 +348,7 @@ private:
     float sidechainEnv{0.0f};
     float lastReverbDecay{-1.0f};
     juce::dsp::Reverb reverb;
+    MackieConsoleOverdriveStage mackieConsoleStage;
 
     std::array<std::atomic<float>, kNumAuxBuses> returnGain{};
     std::array<std::atomic<bool>, kNumAuxBuses> muted{};

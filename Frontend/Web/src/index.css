@@ -46,11 +46,38 @@ html, body, #root {
 }
 
 body {
-  color: var(--dnb-primary);
-  font-family: 'Mononoki', 'Cascadia Code', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  line-height: 1.5;
+  color: #e2e8f0;
+  font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* UX-P10-001: Tactile Studio Hardware Range Slider */
+input[type="range"].nm-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.22);
+  outline: none;
+}
+
+input[type="range"].nm-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  background: #f8fafc;
+  border: 2px solid #38bdf8;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.45);
+  cursor: pointer;
+  transition: transform 0.1s ease;
+}
+
+input[type="range"].nm-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
 }
 
 /* Scrollbar Styling */

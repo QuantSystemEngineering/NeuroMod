@@ -4,6 +4,7 @@
  * as 16/24/32-bit WAV directly into <ProjectRoot>/Bounces/ or <ProjectRoot>/Renders/.
  */
 import React, { useState } from 'react';
+import { DetachableModalFrame } from './windows/DetachableModalFrame';
 import { X, Disc3, Layers, Scissors, Music } from 'lucide-react';
 import { JuceBridge } from '../services/JuceBridge';
 import { toastService } from '../services/ToastService';
@@ -108,8 +109,8 @@ export const BounceModal: React.FC<BounceModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[120] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-lg rounded-xl bg-slate-950 border border-cyan-500/40 shadow-2xl overflow-hidden font-mono text-xs text-slate-200">
+    <DetachableModalFrame id="bounce-suite" title="Pro Bounce Suite (24-bit WAV)" icon="💿" isOpen={isOpen} onClose={onClose} defaultWidth={580} defaultHeight={540} zIndex={9600}>
+      <div className="w-full h-full bg-slate-950 font-mono text-xs text-slate-200">
         <div className="flex items-center justify-between px-4 py-3 bg-slate-900/90 border-b border-slate-800">
           <div className="flex items-center gap-2">
             <Disc3 className="w-4 h-4 text-cyan-400" />
@@ -291,6 +292,6 @@ export const BounceModal: React.FC<BounceModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </DetachableModalFrame>
   );
 };

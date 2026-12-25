@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { BookOpen, Search, X, ArrowRight, Keyboard } from 'lucide-react';
+import { BookOpen, Search, ArrowRight, Keyboard } from 'lucide-react';
 import { MODULE_HELP_DOCS, type ModuleHelpEntry } from '../data/moduleHelpDocs';
+import { DetachableModalFrame } from './windows/DetachableModalFrame';
 
 interface ModuleHelpDrawerProps {
   isOpen: boolean;
@@ -34,22 +35,22 @@ export const ModuleHelpDrawer: React.FC<ModuleHelpDrawerProps> = ({
     filtered.find((m) => m.id === selectedId) || filtered[0] || MODULE_HELP_DOCS[0];
 
   return (
-    <div
-      className="fixed inset-0 z-[13000] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
-      onClick={onClose}
+    <DetachableModalFrame
+      id="module-help-guide"
+      title="NeuroMod Module Guide & Signal-Flow Reference"
+      icon="📖"
+      isOpen={isOpen}
+      onClose={onClose}
+      defaultWidth={900}
+      defaultHeight={620}
+      zIndex={9900}
     >
-      <div
-        className="w-full max-w-4xl h-[80vh] bg-[#0b0d14] border border-white/15 rounded-2xl shadow-2xl overflow-hidden flex flex-col font-mono text-xs text-gray-200"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="w-full h-full bg-[#0b0d14] overflow-hidden flex flex-col font-mono text-xs text-gray-200">
         {/* Header */}
-        <div className="px-5 py-3 bg-[#121622] border-b border-white/10 flex items-center justify-between gap-3">
+        <div className="px-4 py-2.5 bg-[#121622] border-b border-white/10 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <BookOpen className="w-4 h-4 text-cyan-400" />
-            <div>
-              <h2 className="text-sm font-bold text-white">NeuroMod Module Guide &amp; Signal-Flow Reference</h2>
-              <p className="text-[10px] text-gray-400">Step-by-step usage, audio routing, and shortcuts for every DAW module</p>
-            </div>
+            <p className="text-[11px] text-gray-300">Step-by-step usage, audio routing, and shortcuts for every DAW module</p>
           </div>
           <div className="relative w-64">
             <Search className="w-3.5 h-3.5 text-gray-500 absolute left-2.5 top-2" />
@@ -61,14 +62,6 @@ export const ModuleHelpDrawer: React.FC<ModuleHelpDrawerProps> = ({
               className="w-full bg-[#0b0d14] border border-white/10 rounded-lg pl-8 pr-2.5 py-1 text-xs text-cyan-200 outline-none focus:border-cyan-400"
             />
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded bg-white/5 hover:bg-white/10 text-gray-300"
-            title="Close Help"
-          >
-            <X className="w-4 h-4" />
-          </button>
         </div>
 
         {/* Body: 2-Pane Module List + Detail */}
@@ -143,6 +136,6 @@ export const ModuleHelpDrawer: React.FC<ModuleHelpDrawerProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </DetachableModalFrame>
   );
 };

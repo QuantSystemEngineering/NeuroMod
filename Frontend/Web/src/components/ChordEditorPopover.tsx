@@ -1,6 +1,7 @@
 import React from 'react';
 import { HarmonicContainer, ChordQuality, ScaleMode } from '../core/SymbolicHarmonicEngine';
-import { X, Check, Sparkles, Music } from 'lucide-react';
+import { Check, Sparkles, Music } from 'lucide-react';
+import { DetachableModalFrame } from './windows/DetachableModalFrame';
 
 interface ChordEditorPopoverProps {
   container: HarmonicContainer | null;
@@ -73,26 +74,17 @@ export const ChordEditorPopover: React.FC<ChordEditorPopoverProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-[#0e0c18] border border-cyan-500/50 rounded-2xl p-5 w-[420px] shadow-2xl space-y-4 font-sans text-xs text-gray-200 animate-in fade-in zoom-in-95 duration-150">
-        {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-gray-800">
-          <div className="flex items-center space-x-2">
-            <span className="w-3 h-3 rounded-full" style={{ backgroundColor: container.color }} />
-            <span className="font-mono font-bold text-sm text-white">
-              Edit Harmony: {container.name}
-            </span>
-            <span className="text-[10px] font-mono text-cyan-400">
-              (Bars {container.startBar + 1}-{container.startBar + container.lengthBars})
-            </span>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1 rounded text-gray-400 hover:text-white hover:bg-gray-800 transition"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+    <DetachableModalFrame
+      id={`chord-editor-${container.id}`}
+      title={`Edit Harmony: ${container.name} (Bars ${container.startBar + 1}-${container.startBar + container.lengthBars})`}
+      icon="🎼"
+      isOpen={true}
+      onClose={onClose}
+      defaultWidth={440}
+      defaultHeight={540}
+      zIndex={9760}
+    >
+      <div className="bg-[#0e0c18] p-4 space-y-4 font-sans text-xs text-gray-200 h-full">
 
         {/* Root Key Grid */}
         <div className="space-y-1.5">
@@ -177,7 +169,7 @@ export const ChordEditorPopover: React.FC<ChordEditorPopoverProps> = ({
           Apply & Re-Harmonize
         </button>
       </div>
-    </div>
+    </DetachableModalFrame>
   );
 };
 

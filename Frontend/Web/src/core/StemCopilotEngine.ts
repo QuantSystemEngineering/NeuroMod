@@ -10,8 +10,25 @@ import {
   type GrooveDNAName,
   type ComplexityLevel,
 } from './MusicalAssetGeneratorEngine';
-import type { MidiNote, MidiTrack } from './MidiEngine';
+import type { MidiNote } from './MidiEngine';
 import type { HarmonicContainer } from './SymbolicHarmonicEngine';
+import { SeededPrng, mutateNotesDeterministically } from './SeededPrng';
+
+export interface StemCopilotOptions {
+  seed?: number;
+  frozen?: boolean;
+  mutateAmount?: number; // 0.0 to 1.0
+  lockedNotesByTrack?: Map<number, ReadonlySet<number>>;
+}
+
+export interface GenerativeInspectionMetadata {
+  seed: number;
+  frozen: boolean;
+  mutateAmount: number;
+  activeRules: string[];
+  mutatedNotesTotal: number;
+  lockedNotesPreserved: number;
+}
 
 export interface StemCopilotPlan {
   summary: string;
@@ -117,12 +134,22 @@ export function executeStemCopilotMacro(
   prompt: string,
   tracks: Array<{ channel: number; notes?: MidiNote[] }>,
   harmonicContainers: HarmonicContainer[],
-  defaultStartBar: number = 0
-): { plan: StemCopilotPlan; updatedTrackNotes: MidiNote[][] } {
+  defaultStartBar: number = 0,
+  options: StemCopilotOptions = {}
+): {
+  plan: StemCopilotPlan;
+  updatedTrackNotes: MidiNote[][];
+  inspection: GenerativeInspectionMetadata;
+} {
   const plan = parseStemCopilotPrompt(prompt, defaultStartBar);
   const startBeat = plan.startBar * 4;
   const endBeat = startBeat + plan.bars * 4;
-  const baseSeed = MusicalAssetGeneratorEngine.createRandomSeed();
+  const baseSeed = options.seed ?? SeededPrng.createSeed();
+  const frozen = Boolean(options.frozen);
+  const mutateAmount = Math.max(0, Math.min(1, options.mutateAmount ?? 0));
+
+  let mutatedNotesTotal = 0;
+  let lockedNotesPreserved = 0;
 
   const updatedTrackNotes = tracks.map((trk, idx) => {
     const ch = trk.channel || idx + 1;
@@ -151,9 +178,36 @@ export function executeStemCopilotMacro(
       turnaroundFills: true,
     });
 
+    const lockedSet = options.lockedNotesByTrack?.get(idx);
+    const mutationReport = mutateNotesDeterministically(generated.notes, {
+      seed: baseSeed + idx * 997,
+      frozen,
+      mutateAmount,
+      isDrumTrack: isDrum,
+      lockedIndices: lockedSet,
+    });
+    mutatedNotesTotal += mutationReport.mutatedCount;
+    lockedNotesPreserved += mutationReport.lockedPreservedCount;
+
     const keptOutside = (trk.notes || []).filter((n) => n.start < startBeat || n.start >= endBeat);
-    return [...keptOutside, ...generated.notes];
+    return [...keptOutside, ...mutationReport.notes];
   });
 
-  return { plan, updatedTrackNotes };
+  const inspection: GenerativeInspectionMetadata = {
+    seed: baseSeed,
+    frozen,
+    mutateAmount,
+    activeRules: [
+      `Genre: ${plan.genre}`,
+      `Groove DNA: ${plan.grooveDNA}`,
+      `Drums: ${plan.drumArchetype}`,
+      `Bass: ${plan.bassArchetype}`,
+      `Complexity: ${plan.complexity} (Energy ${plan.energy}%)`,
+      frozen ? 'Seed State: FROZEN (deterministic lock)' : `Seed State: LIVE (mutate ${Math.round(mutateAmount * 100)}%)`,
+    ],
+    mutatedNotesTotal,
+    lockedNotesPreserved,
+  };
+
+  return { plan, updatedTrackNotes, inspection };
 }

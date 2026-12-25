@@ -24,7 +24,26 @@ export enum ModSource {
   // INNOV-006: Harmony-Driven & Audio-Reactive Modulation Sources
   HarmonicTension = 17,
   ArrangementEnergy = 18,
-  AudioTrackEnv = 19
+  AudioTrackEnv = 19,
+  // GDAW-001: Chaotic Attractors & Audio-Rate Modulation Sources
+  ChaosLorenz = 20,
+  ChaosRossler = 21,
+  ChaosHenon = 22,
+  AudioRateSub = 23,
+  AudioRateReese = 24
+}
+
+export interface ChaosStateDto {
+  rateHz: number;
+  chaosAmount: number;
+  frozen: boolean;
+  seed: number;
+  lorenz: number;
+  lorenzY: number;
+  rossler: number;
+  henon: number;
+  audioSub: number;
+  audioReese: number;
 }
 
 export enum ModDestination {
@@ -55,7 +74,7 @@ export interface ModSlotDto {
 export interface SourceMeta {
   id: ModSource;
   name: string;
-  category: 'None' | 'LFO' | 'MSEG' | 'Envelope' | 'Macro' | 'Harmony';
+  category: 'None' | 'LFO' | 'MSEG' | 'Envelope' | 'Macro' | 'Harmony' | 'Chaos' | 'AudioRate';
   color: string;
 }
 
@@ -86,7 +105,12 @@ export const MOD_SOURCES: SourceMeta[] = [
   { id: ModSource.Macro8, name: 'Macro 8 (Space/Reverb)', category: 'Macro', color: 'text-purple-400' },
   { id: ModSource.HarmonicTension, name: '🎼 Harmonic Tension', category: 'Harmony', color: 'text-fuchsia-400' },
   { id: ModSource.ArrangementEnergy, name: '⚡ Arrangement Energy', category: 'Harmony', color: 'text-amber-400' },
-  { id: ModSource.AudioTrackEnv, name: '🌊 Audio Track Env Follower', category: 'Harmony', color: 'text-sky-400' }
+  { id: ModSource.AudioTrackEnv, name: '🌊 Audio Track Env Follower', category: 'Harmony', color: 'text-sky-400' },
+  { id: ModSource.ChaosLorenz, name: '🦋 Chaos: Lorenz Attractor', category: 'Chaos', color: 'text-rose-400' },
+  { id: ModSource.ChaosRossler, name: '🌀 Chaos: Rössler Spiral', category: 'Chaos', color: 'text-pink-400' },
+  { id: ModSource.ChaosHenon, name: '⚡ Chaos: Hénon Map', category: 'Chaos', color: 'text-orange-400' },
+  { id: ModSource.AudioRateSub, name: '🔊 Audio-Rate: Sub Bus', category: 'AudioRate', color: 'text-lime-400' },
+  { id: ModSource.AudioRateReese, name: '🧬 Audio-Rate: Reese Bus', category: 'AudioRate', color: 'text-teal-400' }
 ];
 
 export const MOD_DESTINATIONS: DestinationMeta[] = [

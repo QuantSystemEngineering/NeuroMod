@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { DetachableModalFrame } from './windows/DetachableModalFrame';
 import { GenreTemplateEngine, GenreTemplate } from '../core/GenreTemplateEngine';
 import { Sparkles, Layers, Sliders, Play, Check, Flame, Disc, Music, Zap, Clock } from 'lucide-react';
 
@@ -19,8 +20,8 @@ export const GenreTemplateModal: React.FC<GenreTemplateModalProps> = ({ onLoadTe
   const activeTemplate = templates.find(t => t.id === selectedTemplateId) || filteredTemplates[0] || templates[0];
 
   return (
-    <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
-      <div className="bg-[#0b0a12] border border-purple-900/60 rounded-2xl max-w-4xl w-full p-6 shadow-2xl flex flex-col space-y-5 animate-in fade-in duration-200">
+    <DetachableModalFrame id="genre-templates" title="Full-Song DNB Genre Templates" icon="🎼" isOpen={true} onClose={onClose} defaultWidth={900} defaultHeight={640} zIndex={9630}>
+      <div className="bg-[#0b0a12] w-full p-6 flex flex-col space-y-5">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-purple-950 pb-4">
           <div className="flex items-center space-x-3">
@@ -178,6 +179,6 @@ export const GenreTemplateModal: React.FC<GenreTemplateModalProps> = ({ onLoadTe
           </button>
         </div>
       </div>
-    </div>
+    </DetachableModalFrame>
   );
 };

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { DetachableModalFrame } from './windows/DetachableModalFrame';
 import { AiOrchestratorEngine, OrchestrationConfig, OrchestrationResult } from '../core/AiOrchestratorEngine';
 import { MidiTrack } from '../core/MidiEngine';
 import { ScaleMode } from '../core/SymbolicHarmonicEngine';
@@ -208,8 +209,8 @@ export const AiOrchestratorModal: React.FC<AiOrchestratorModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-200 select-none">
-      <div className="bg-[#0b0817] border border-purple-900/60 rounded-2xl w-full max-w-4xl overflow-hidden shadow-2xl shadow-purple-950/80 flex flex-col max-h-[90vh]">
+    <DetachableModalFrame id="ai-orchestrator" title="Master AI Music Orchestrator" icon="🤖" isOpen={isOpen} onClose={onClose} defaultWidth={880} defaultHeight={680} zIndex={9660}>
+      <div className="bg-[#0b0817] w-full flex flex-col select-none">
         {/* Modal Header */}
         <div className="p-4 bg-[#120d24] border-b border-purple-900/50 flex items-center justify-between">
           <div className="flex items-center space-x-3">
@@ -378,6 +379,6 @@ export const AiOrchestratorModal: React.FC<AiOrchestratorModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </DetachableModalFrame>
   );
 };

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MidiEngine, MidiTrack } from '../core/MidiEngine';
+import { computeStandardMidiRange, MIDI_OCTAVE_MIN, MIDI_OCTAVE_MAX } from '../core/MidiPitchRange';
 import {
   NOTE_NAMES,
   SCALE_LABELS,
@@ -36,10 +37,17 @@ interface MidiChordTrainerViewProps {
   onLog?: (msg: string) => void;
 }
 
-const MIN_MIDI = 60; // C4
-const MAX_MIDI = 83; // B5
-const ALL_KEYS: number[] = Array.from({ length: MAX_MIDI - MIN_MIDI + 1 }, (_, i) => MIN_MIDI + i);
-const WHITE_KEYS: number[] = ALL_KEYS.filter((n) => !isBlackKey(n));
+// UX-P7-004: Chord templates for interactive chord selection & consonant/dissonant pitch-class filtering
+const CHORD_INTERVALS: Record<string, number[]> = {
+  auto: [],
+  maj: [0, 4, 7],
+  min: [0, 3, 7],
+  min7: [0, 3, 7, 10],
+  maj7: [0, 4, 7, 11],
+  min9: [0, 3, 7, 10, 2],
+  dom7: [0, 4, 7, 10],
+  sus4: [0, 5, 7],
+};
 
 export const MidiChordTrainerView: React.FC<MidiChordTrainerViewProps> = ({
   tracks,
@@ -58,6 +66,26 @@ export const MidiChordTrainerView: React.FC<MidiChordTrainerViewProps> = ({
   const [rootKey, setRootKey] = useState<number>(0); // C
   const [scaleType, setScaleType] = useState<ScaleType>('major');
   const [lockMode, setLockMode] = useState<ScaleLockMode>('lock-drop');
+
+  // UX-P7-004: Dynamic Octave Range + Chord Dissonant Notes ON/OFF toggle
+  const [startOctave, setStartOctave] = useState<number>(4); // C4 default
+  const [octavesShown, setOctavesShown] = useState<number>(2); // 1..4 octaves
+  const [selectedChordQuality, setSelectedChordQuality] = useState<string>('auto');
+  const [allowDissonantNotes, setAllowDissonantNotes] = useState<boolean>(true);
+
+  const midiRange = useMemo(
+    () => computeStandardMidiRange(startOctave, octavesShown),
+    [startOctave, octavesShown]
+  );
+  const minMidi = midiRange.startMidi;
+  const maxMidi = midiRange.endMidi;
+  const allKeys = useMemo(
+    () => Array.from({ length: maxMidi - minMidi + 1 }, (_, i) => minMidi + i),
+    [minMidi, maxMidi]
+  );
+  const whiteKeys = useMemo(() => allKeys.filter((n) => !isBlackKey(n)), [allKeys]);
+  const octaveRangeRef = useRef({ minMidi, maxMidi, allKeys });
+  octaveRangeRef.current = { minMidi, maxMidi, allKeys };
 
   // Playback & practice telemetry
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -166,9 +194,47 @@ export const MidiChordTrainerView: React.FC<MidiChordTrainerViewProps> = ({
     [synthAudioEnabled, tracks, targetTrackId]
   );
 
+  // Active target notes currently crossing the hit-line
+  const hitLineNotes = useMemo(() => {
+    const set = new Set<number>();
+    for (const n of activeLesson.notes) {
+      if (currentBeat >= n.startBeat - 0.12 && currentBeat <= n.startBeat + n.durationBeats) {
+        set.add(n.midi);
+      }
+    }
+    return set;
+  }, [activeLesson.notes, currentBeat]);
+
+  // UX-P7-004: Active chord pitch classes (from explicit selected chord or live hit-line chord)
+  const activeChordPitchClasses = useMemo(() => {
+    const pcs = new Set<number>();
+    if (selectedChordQuality !== 'auto' && CHORD_INTERVALS[selectedChordQuality]) {
+      for (const iv of CHORD_INTERVALS[selectedChordQuality]) {
+        pcs.add((rootKey + iv) % 12);
+      }
+      return pcs;
+    }
+    hitLineNotes.forEach((m) => pcs.add(((m % 12) + 12) % 12));
+    return pcs;
+  }, [selectedChordQuality, rootKey, hitLineNotes]);
+
+  const isNoteDissonantToChord = useCallback(
+    (midi: number): boolean => {
+      if (activeChordPitchClasses.size === 0) return false;
+      return !activeChordPitchClasses.has(((midi % 12) + 12) % 12);
+    },
+    [activeChordPitchClasses]
+  );
+
   // Unified real-time MIDI input handler (Mouse, QWERTY, and Hardware WebMIDI)
   const handleMidiNoteOn = useCallback(
     (rawMidiNote: number, velocity: number = 104) => {
+      // UX-P7-004: Block dissonant notes outside active chord when Dissonant Notes is OFF
+      if (!allowDissonantNotes && isNoteDissonantToChord(rawMidiNote)) {
+        triggerMisfireAnimation(rawMidiNote);
+        return;
+      }
+
       const result = scaleFilterRef.current.processNoteOn(rawMidiNote, velocity, playSynthVoice);
       if (!result.allowed || result.outputNote === null) {
         // Strictly silenced dissonant note; ripple already triggered by misfireHandler
@@ -209,7 +275,7 @@ export const MidiChordTrainerView: React.FC<MidiChordTrainerViewProps> = ({
         }
       }
     },
-    [playSynthVoice, isRecordingCompose, activeLesson, bpm, tempoSpeedPct, practiceMode]
+    [playSynthVoice, isRecordingCompose, activeLesson, bpm, tempoSpeedPct, practiceMode, allowDissonantNotes, isNoteDissonantToChord, triggerMisfireAnimation]
   );
 
   const handleMidiNoteOff = useCallback((rawMidiNote: number) => {
@@ -227,16 +293,18 @@ export const MidiChordTrainerView: React.FC<MidiChordTrainerViewProps> = ({
       if (e.repeat) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
-      const midi = QWERTY_TO_MIDI[e.key.toLowerCase()];
-      if (midi !== undefined) {
+      const baseMidi = QWERTY_TO_MIDI[e.key.toLowerCase()];
+      if (baseMidi !== undefined) {
+        const shiftedMidi = Math.max(0, Math.min(127, baseMidi + (startOctave - 4) * 12));
         e.preventDefault();
-        handleMidiNoteOn(midi, 108);
+        handleMidiNoteOn(shiftedMidi, 108);
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      const midi = QWERTY_TO_MIDI[e.key.toLowerCase()];
-      if (midi !== undefined) {
-        handleMidiNoteOff(midi);
+      const baseMidi = QWERTY_TO_MIDI[e.key.toLowerCase()];
+      if (baseMidi !== undefined) {
+        const shiftedMidi = Math.max(0, Math.min(127, baseMidi + (startOctave - 4) * 12));
+        handleMidiNoteOff(shiftedMidi);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -345,12 +413,13 @@ export const MidiChordTrainerView: React.FC<MidiChordTrainerViewProps> = ({
           const hitLinePos = orientation === 'horizontal' ? 110 : h - 22;
           const filter = scaleFilterRef.current;
           const ctxScale = filter.getContext();
+          const { minMidi: cMinMidi, maxMidi: cMaxMidi, allKeys: cAllKeys } = octaveRangeRef.current;
 
           if (orientation === 'horizontal') {
-            const laneH = h / ALL_KEYS.length;
+            const laneH = h / cAllKeys.length;
             // Background lane rows (shadow out-of-scale rows)
-            for (let i = 0; i < ALL_KEYS.length; i++) {
-              const midi = MAX_MIDI - i;
+            for (let i = 0; i < cAllKeys.length; i++) {
+              const midi = cMaxMidi - i;
               const y = i * laneH;
               const inScale = ctxScale.mode === 'off' || filter.isNoteInScale(midi);
               ctx.fillStyle = inScale
@@ -378,12 +447,12 @@ export const MidiChordTrainerView: React.FC<MidiChordTrainerViewProps> = ({
 
             // Notes streaming right -> left
             for (const n of activeLesson.notes) {
-              if (n.midi < MIN_MIDI || n.midi > MAX_MIDI) continue;
+              if (n.midi < cMinMidi || n.midi > cMaxMidi) continue;
               const x = hitLinePos + (n.startBeat - beatNow) * pxPerBeat;
               const nw = Math.max(20, n.durationBeats * pxPerBeat - 4);
               if (x + nw < 0 || x > w) continue;
 
-              const rowIdx = MAX_MIDI - n.midi;
+              const rowIdx = cMaxMidi - n.midi;
               const y = rowIdx * laneH + 1;
               const inScale = ctxScale.mode === 'off' || filter.isNoteInScale(n.midi);
               const isHit = beatNow >= n.startBeat - 0.1 && beatNow <= n.startBeat + n.durationBeats;
@@ -426,13 +495,13 @@ export const MidiChordTrainerView: React.FC<MidiChordTrainerViewProps> = ({
             ctx.stroke();
             ctx.shadowBlur = 0;
           } else {
-            // Vertical falling-notes layout (top -> bottom onto 2-octave keyboard)
+            // Vertical falling-notes layout (top -> bottom onto configurable octave keyboard)
             const pxPerBeat = hitLinePos / beatsVisible;
-            const keyColW = w / ALL_KEYS.length;
+            const keyColW = w / cAllKeys.length;
 
             // Vertical columns (shadow out-of-scale columns)
-            for (let i = 0; i < ALL_KEYS.length; i++) {
-              const midi = MIN_MIDI + i;
+            for (let i = 0; i < cAllKeys.length; i++) {
+              const midi = cMinMidi + i;
               const x = i * keyColW;
               const inScale = ctxScale.mode === 'off' || filter.isNoteInScale(midi);
               ctx.fillStyle = inScale
@@ -459,8 +528,8 @@ export const MidiChordTrainerView: React.FC<MidiChordTrainerViewProps> = ({
 
             // Falling note bars
             for (const n of activeLesson.notes) {
-              if (n.midi < MIN_MIDI || n.midi > MAX_MIDI) continue;
-              const colIdx = n.midi - MIN_MIDI;
+              if (n.midi < cMinMidi || n.midi > cMaxMidi) continue;
+              const colIdx = n.midi - cMinMidi;
               const x = colIdx * keyColW + 2;
               const nh = Math.max(18, n.durationBeats * pxPerBeat - 4);
               const yBottom = hitLinePos - (n.startBeat - beatNow) * pxPerBeat;
@@ -559,17 +628,6 @@ export const MidiChordTrainerView: React.FC<MidiChordTrainerViewProps> = ({
   };
 
   const currentChord = useMemo(() => getCurrentChordLabel(activeLesson.notes, currentBeat), [activeLesson.notes, currentBeat]);
-
-  // Active target notes currently crossing the hit-line
-  const hitLineNotes = useMemo(() => {
-    const set = new Set<number>();
-    for (const n of activeLesson.notes) {
-      if (currentBeat >= n.startBeat - 0.12 && currentBeat <= n.startBeat + n.durationBeats) {
-        set.add(n.midi);
-      }
-    }
-    return set;
-  }, [activeLesson.notes, currentBeat]);
 
   return (
     <div className="flex flex-col h-full w-full bg-slate-950 text-slate-100 rounded-xl border border-cyan-500/20 overflow-hidden select-none">
@@ -710,6 +768,73 @@ export const MidiChordTrainerView: React.FC<MidiChordTrainerViewProps> = ({
             <option value="off">🔓 Chromatic (Unlocked)</option>
           </select>
 
+          {/* UX-P7-004: Octave Range Selector & Chord Dissonant Notes ON/OFF Toggle */}
+          <div className="flex items-center gap-1 bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-[11px] font-mono">
+            <span className="text-slate-400">Oct:</span>
+            <button
+              type="button"
+              onClick={() => setStartOctave((o) => Math.max(MIDI_OCTAVE_MIN, o - 1))}
+              className="px-1 text-cyan-300 hover:bg-cyan-900/40 rounded font-bold"
+              title="Lower starting octave (down to C-1 = MIDI 0)"
+            >
+              −
+            </button>
+            <span className="text-cyan-200 font-bold" title={`MIDI ${minMidi}–${maxMidi}`}>
+              {midiRange.label}
+            </span>
+            <button
+              type="button"
+              onClick={() => setStartOctave((o) => Math.min(Math.max(MIDI_OCTAVE_MIN, MIDI_OCTAVE_MAX - octavesShown + 1), o + 1))}
+              className="px-1 text-cyan-300 hover:bg-cyan-900/40 rounded font-bold"
+              title="Raise starting octave (up to G9 = MIDI 127)"
+            >
+              +
+            </button>
+            <select
+              value={octavesShown}
+              onChange={(e) => {
+                const span = Number(e.target.value);
+                setOctavesShown(span);
+                setStartOctave((o) => Math.min(o, Math.max(1, 8 - span)));
+              }}
+              className="bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[10px] text-cyan-200"
+              title="Number of octaves shown on keyboard"
+            >
+              {[1, 2, 3, 4].map((n) => (
+                <option key={n} value={n}>{n} Oct</option>
+              ))}
+            </select>
+          </div>
+
+          <select
+            value={selectedChordQuality}
+            onChange={(e) => setSelectedChordQuality(e.target.value)}
+            className="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-amber-300 font-semibold"
+            title="Select a chord to filter/highlight chord tones vs dissonant notes"
+          >
+            <option value="auto">Chord: Auto (Lesson)</option>
+            <option value="maj">Chord: {NOTE_NAMES[rootKey]} Major</option>
+            <option value="min">Chord: {NOTE_NAMES[rootKey]} Minor</option>
+            <option value="min7">Chord: {NOTE_NAMES[rootKey]}m7</option>
+            <option value="maj7">Chord: {NOTE_NAMES[rootKey]}maj7</option>
+            <option value="min9">Chord: {NOTE_NAMES[rootKey]}m9</option>
+            <option value="dom7">Chord: {NOTE_NAMES[rootKey]}7</option>
+            <option value="sus4">Chord: {NOTE_NAMES[rootKey]}sus4</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={() => setAllowDissonantNotes((v) => !v)}
+            className={`px-2 py-1 rounded border text-xs font-mono font-bold transition ${
+              allowDissonantNotes
+                ? 'bg-amber-950/60 border-amber-500/50 text-amber-200'
+                : 'bg-emerald-950/70 border-emerald-500/60 text-emerald-200'
+            }`}
+            title="Turn ON/OFF dissonant notes outside the currently selected chord"
+          >
+            {allowDissonantNotes ? '⚡ Dissonant Notes: ON' : '🛡️ Dissonant Notes: OFF'}
+          </button>
+
           {/* Tempo Speed */}
           <label className="flex items-center gap-1.5 ml-1">
             <span className="text-slate-400">Speed: {tempoSpeedPct}%</span>
@@ -802,13 +927,15 @@ export const MidiChordTrainerView: React.FC<MidiChordTrainerViewProps> = ({
         <canvas ref={canvasRef} width={1160} height={320} className="w-full h-full block" />
       </div>
 
-      {/* 2-Octave Interactive Color-Coded Piano Keyboard (C4..B5) with Shadowed Locked Keys */}
+      {/* Interactive Color-Coded Piano Keyboard (Configurable Octaves) with Shadowed Locked & Dissonant Keys */}
       <div className="relative h-36 bg-slate-950 border-t border-slate-800 px-3 py-2">
         <div className="relative flex h-full w-full">
-          {WHITE_KEYS.map((midi) => {
+          {whiteKeys.map((midi) => {
             const inScale = lockMode === 'off' || scaleFilterRef.current.isNoteInScale(midi);
+            const chordDissonant = isNoteDissonantToChord(midi);
+            const isAllowed = inScale && (allowDissonantNotes || !chordDissonant);
             const isPressed = activePressedKeys.has(midi);
-            const isTarget = hitLineNotes.has(midi) && inScale;
+            const isTarget = (hitLineNotes.has(midi) || (selectedChordQuality !== 'auto' && !chordDissonant)) && isAllowed;
             const isRippling = Boolean(misfireRipples[midi]);
             const pitchColor = getPitchClassColor(midi);
 
@@ -820,12 +947,12 @@ export const MidiChordTrainerView: React.FC<MidiChordTrainerViewProps> = ({
                 onMouseUp={() => handleMidiNoteOff(midi)}
                 onMouseLeave={() => handleMidiNoteOff(midi)}
                 style={
-                  inScale && (isPressed || isTarget)
+                  isAllowed && (isPressed || isTarget)
                     ? { backgroundColor: pitchColor, color: '#050811' }
                     : undefined
                 }
                 className={`relative flex-1 h-full border border-slate-700 rounded-b-md flex flex-col items-center justify-end pb-1.5 transition-all duration-100 ${
-                  !inScale
+                  !isAllowed
                     ? `bg-slate-900 text-slate-600 opacity-30 grayscale cursor-not-allowed ${
                         isRippling ? 'ring-2 ring-rose-500/80 opacity-50 scale-[0.98]' : ''
                       }`
@@ -833,18 +960,26 @@ export const MidiChordTrainerView: React.FC<MidiChordTrainerViewProps> = ({
                       ? 'shadow-lg shadow-cyan-500/30 font-black'
                       : 'bg-slate-100 hover:bg-white text-slate-900'
                 }`}
-                title={inScale ? `${midiNoteToName(midi)} (In Scale)` : `${midiNoteToName(midi)} (Locked — Out of Scale)`}
+                title={
+                  !inScale
+                    ? `${midiNoteToName(midi)} (Locked — Out of Scale)`
+                    : chordDissonant && !allowDissonantNotes
+                      ? `${midiNoteToName(midi)} (Dissonant to Chord — OFF)`
+                      : chordDissonant
+                        ? `${midiNoteToName(midi)} (Dissonant Tension — ON)`
+                        : `${midiNoteToName(midi)} (Chord/Scale Tone)`
+                }
               >
                 {/* Pitch-class color dot */}
                 <span
                   className="w-2.5 h-2.5 rounded-full mb-1"
-                  style={{ backgroundColor: inScale ? pitchColor : '#475569' }}
+                  style={{ backgroundColor: isAllowed ? pitchColor : '#475569' }}
                 />
                 <span className="text-[10px] font-bold leading-none">{midiNoteToName(midi)}</span>
-                {MIDI_TO_QWERTY[midi] && (
-                  <span className="text-[9px] font-mono opacity-60 mt-0.5">{MIDI_TO_QWERTY[midi]}</span>
+                {MIDI_TO_QWERTY[midi - (startOctave - 4) * 12] && (
+                  <span className="text-[9px] font-mono opacity-60 mt-0.5">{MIDI_TO_QWERTY[midi - (startOctave - 4) * 12]}</span>
                 )}
-                {!inScale && isRippling && (
+                {!isAllowed && isRippling && (
                   <span className="absolute inset-0 rounded-b-md border-2 border-rose-400 animate-ping pointer-events-none" />
                 )}
               </button>
@@ -852,14 +987,16 @@ export const MidiChordTrainerView: React.FC<MidiChordTrainerViewProps> = ({
           })}
 
           {/* Black Keys Overlay */}
-          {ALL_KEYS.filter((n) => isBlackKey(n)).map((midi) => {
-            const whiteBefore = WHITE_KEYS.filter((w) => w < midi).length;
-            const leftPct = (whiteBefore / WHITE_KEYS.length) * 100;
-            const widthPct = (0.64 / WHITE_KEYS.length) * 100;
+          {allKeys.filter((n) => isBlackKey(n)).map((midi) => {
+            const whiteBefore = whiteKeys.filter((w) => w < midi).length;
+            const leftPct = (whiteBefore / whiteKeys.length) * 100;
+            const widthPct = (0.64 / whiteKeys.length) * 100;
 
             const inScale = lockMode === 'off' || scaleFilterRef.current.isNoteInScale(midi);
+            const chordDissonant = isNoteDissonantToChord(midi);
+            const isAllowed = inScale && (allowDissonantNotes || !chordDissonant);
             const isPressed = activePressedKeys.has(midi);
-            const isTarget = hitLineNotes.has(midi) && inScale;
+            const isTarget = (hitLineNotes.has(midi) || (selectedChordQuality !== 'auto' && !chordDissonant)) && isAllowed;
             const isRippling = Boolean(misfireRipples[midi]);
             const pitchColor = getPitchClassColor(midi);
 
@@ -879,12 +1016,12 @@ export const MidiChordTrainerView: React.FC<MidiChordTrainerViewProps> = ({
                 style={{
                   left: `${leftPct - widthPct / 2}%`,
                   width: `${widthPct}%`,
-                  ...(inScale && (isPressed || isTarget)
+                  ...(isAllowed && (isPressed || isTarget)
                     ? { backgroundColor: pitchColor, color: '#050811' }
                     : {}),
                 }}
                 className={`absolute top-0 h-[60%] z-10 rounded-b-md border border-slate-950 flex flex-col items-center justify-end pb-1 transition-all duration-100 ${
-                  !inScale
+                  !isAllowed
                     ? `bg-slate-950 text-slate-600 opacity-30 grayscale cursor-not-allowed ${
                         isRippling ? 'ring-2 ring-rose-500/80 opacity-50 scale-[0.97]' : ''
                       }`
@@ -892,7 +1029,13 @@ export const MidiChordTrainerView: React.FC<MidiChordTrainerViewProps> = ({
                       ? 'shadow-lg font-black'
                       : 'bg-slate-900 hover:bg-slate-800 text-slate-200'
                 }`}
-                title={inScale ? `${midiNoteToName(midi)} (In Scale)` : `${midiNoteToName(midi)} (Locked — Out of Scale)`}
+                title={
+                  !inScale
+                    ? `${midiNoteToName(midi)} (Locked — Out of Scale)`
+                    : chordDissonant && !allowDissonantNotes
+                      ? `${midiNoteToName(midi)} (Dissonant to Chord — OFF)`
+                      : `${midiNoteToName(midi)} (In Scale)`
+                }
               >
                 <span
                   className="w-2 h-2 rounded-full mb-0.5"

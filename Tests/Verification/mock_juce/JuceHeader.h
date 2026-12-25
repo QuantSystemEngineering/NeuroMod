@@ -211,6 +211,7 @@ public:
     virtual void stopNote(float velocity, bool allowTailOff) = 0;
     virtual void pitchWheelMoved(int newPitchWheelValue) = 0;
     virtual void controllerMoved(int controllerNumber, int newControllerValue) = 0;
+    virtual void aftertouchChanged(int /*newAftertouchValue*/) {}
     virtual void renderNextBlock(AudioBuffer<float>& outputBuffer, int startSample, int numSamples) = 0;
 
     void setCurrentPlaybackSampleRate(double newRate) noexcept { currentSampleRate = newRate; }

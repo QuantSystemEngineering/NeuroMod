@@ -73,6 +73,7 @@ import { MasterTempoWidget } from './transport/MasterTempoWidget';
 import { ClipInspectorPanel } from './ClipInspectorPanel';
 import { ClipFunctionsModal, ClipFunctionModalMode } from './ClipFunctionsModal';
 import { ArrangerBrowserPanel } from './ArrangerBrowserPanel';
+import { ArrangerZoomPanBar } from './arranger/ArrangerZoomPanBar';
 import { NeuroModFigurePalette } from './NeuroModFigurePalette';
 import { ChordEditorPopover } from './ChordEditorPopover';
 import { TrackGenerationModal, TrackGenConfig } from './TrackGenerationModal';
@@ -569,12 +570,53 @@ export function MidiArrangeView2({
     return () => unsub();
   }, []);
 
-  // Constants - Perfectly aligned with MidiPlayer track mixer
-  const trackHeight = 84; // Exact height to match MidiPlayer track mixer (p-3 + content + space-y-3)
+  // UX-P8-002: Dynamic Vertical Track Zoom + Movable Timeline Pan State
+  const [trackHeight, setTrackHeight] = useState<number>(84);
+  const [isPanMode, setIsPanMode] = useState<boolean>(false);
+  const arrangePanRef = useRef<{ startX: number; startY: number; scrollLeft: number; scrollTop: number } | null>(null);
+
   const trackListWidth = 280; // Wider to match MidiPlayer track info width
   const gridWidth = 60; // Grid width for precision
   const noteHeight = 16; // Standard note height
-  const notesPerTrack = Math.floor((trackHeight - 24) / (noteHeight + 2)); // Calculate max notes per track
+  const notesPerTrack = Math.max(2, Math.floor((trackHeight - 24) / (noteHeight + 2)));
+
+  const handleArrangeWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
+    if (e.ctrlKey) {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      setZoom((prev) => Math.max(0.15, Math.min(4, Number((prev * factor).toFixed(3)))));
+    } else if (e.altKey) {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 8 : -8;
+      setTrackHeight((prev) => Math.max(44, Math.min(160, prev + delta)));
+    }
+  }, []);
+
+  const handleArrangePanStart = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const scroller = arrangeRef.current;
+    if (!scroller) return;
+    e.preventDefault();
+    arrangePanRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      scrollLeft: scroller.scrollLeft,
+      scrollTop: scroller.scrollTop,
+    };
+    const onMove = (ev: MouseEvent) => {
+      if (!arrangePanRef.current || !arrangeRef.current) return;
+      const dx = ev.clientX - arrangePanRef.current.startX;
+      const dy = ev.clientY - arrangePanRef.current.startY;
+      arrangeRef.current.scrollLeft = Math.max(0, arrangePanRef.current.scrollLeft - dx);
+      arrangeRef.current.scrollTop = Math.max(0, arrangePanRef.current.scrollTop - dy);
+    };
+    const onUp = () => {
+      arrangePanRef.current = null;
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }, []);
 
   // Utility functions
   const timeToPixel = useCallback((time: number): number => {
@@ -1196,6 +1238,19 @@ export function MidiArrangeView2({
     } catch (_) {}
   }, [bpm]);
 
+  const [liveRec, setLiveRec] = useState<{
+    active: boolean;
+    trackIndex: number;
+    startBeat: number;
+    currentBeat: number;
+    durationBeats: number;
+    takeNumber: number;
+    loopMode: string;
+    inputPeakDb: number;
+    clipped: boolean;
+    peaks: number[];
+  } | null>(null);
+
   const lastAudioClipSigRef = useRef<string>('');
   useEffect(() => {
     void refreshNativeAudioClips();
@@ -1204,14 +1259,36 @@ export function MidiArrangeView2({
     const unsub = jb.on('tracktionEditChanged', (snap: any) => {
       if (!snap || !Array.isArray(snap.tracks)) return;
       const sig = snap.tracks
-        .flatMap((t: any) => (Array.isArray(t.clips) ? t.clips.filter((c: any) => c.type === 'audio').map((c: any) => `${t.index}:${c.id}:${c.startBeat}:${c.lengthBeats}`) : []))
+        .flatMap((t: any) => (Array.isArray(t.clips) ? t.clips.filter((c: any) => c.type === 'audio').map((c: any) => `${t.index}:${c.id}:${c.startBeat}:${c.lengthBeats}:${c.muted ? 1 : 0}`) : []))
         .join('|');
       if (sig !== lastAudioClipSigRef.current) {
         lastAudioClipSigRef.current = sig;
         void refreshNativeAudioClips();
       }
     });
-    return () => unsub();
+    const unsubLiveRec = jb.on('liveRecordingState', (st: any) => {
+      if (st && st.active) {
+        setLiveRec({
+          active: true,
+          trackIndex: typeof st.trackIndex === 'number' ? st.trackIndex : 0,
+          startBeat: typeof st.startBeat === 'number' ? st.startBeat : 0,
+          currentBeat: typeof st.currentBeat === 'number' ? st.currentBeat : 0,
+          durationBeats: typeof st.durationBeats === 'number' ? st.durationBeats : 0.25,
+          takeNumber: typeof st.takeNumber === 'number' ? st.takeNumber : 1,
+          loopMode: typeof st.loopMode === 'string' ? st.loopMode : 'takes',
+          inputPeakDb: typeof st.inputPeakDb === 'number' ? st.inputPeakDb : -96,
+          clipped: Boolean(st.clipped),
+          peaks: Array.isArray(st.peaks) ? st.peaks : [],
+        });
+      } else {
+        setLiveRec(null);
+        void refreshNativeAudioClips();
+      }
+    });
+    return () => {
+      unsub();
+      unsubLiveRec();
+    };
   }, [refreshNativeAudioClips]);
 
   // ARRANGE-PRO-003: Time Selection / Range Tool (Insert Silence, Duplicate Section, Ripple Delete across ALL tracks)
@@ -4358,37 +4435,23 @@ export function MidiArrangeView2({
               </button>
             )}
 
-            {/* Zoom */}
-            <div className="flex items-center space-x-1">
-              <button 
-                onClick={() => setZoom(prev => Math.max(0.1, prev * 0.75))}
-                className="px-2.5 py-1.5 bg-dnb-primary/20 text-dnb-primary rounded-md text-xs mononoki hover:bg-dnb-primary/30 transition-colors"
-                title="Zoom Out"
-              >
-                🔍-
-              </button>
-              <button 
-                onClick={() => setZoom(0.35)}
-                className="px-2.5 py-1.5 bg-dnb-primary/20 text-dnb-primary rounded-md text-xs mononoki hover:bg-dnb-primary/30 transition-colors"
-                title="Fit Song Overview"
-              >
-                Fit
-              </button>
-              <button 
-                onClick={() => setZoom(1)}
-                className="px-2.5 py-1.5 bg-dnb-primary/20 text-dnb-primary rounded-md text-xs mononoki hover:bg-dnb-primary/30 transition-colors"
-                title="1:1 Standard View"
-              >
-                1:1
-              </button>
-              <button 
-                onClick={() => setZoom(prev => Math.min(4, prev * 1.25))}
-                className="px-2.5 py-1.5 bg-dnb-primary/20 text-dnb-primary rounded-md text-xs mononoki hover:bg-dnb-primary/30 transition-colors"
-                title="Zoom In"
-              >
-                🔍+
-              </button>
-            </div>
+            {/* REFACTOR-P11-002: Extracted memoized H/V Zoom, Hand Pan & Timeline Scrub Bar */}
+            <ArrangerZoomPanBar
+              zoom={zoom}
+              trackHeight={trackHeight}
+              isPanMode={isPanMode}
+              scrollX={scrollX}
+              gridWidth={gridWidth}
+              effectiveDuration={effectiveDuration}
+              onZoomChange={setZoom}
+              onTrackHeightChange={setTrackHeight}
+              onTogglePanMode={() => setIsPanMode((p) => !p)}
+              onScrubBar={(bar) => {
+                if (arrangeRef.current) {
+                  arrangeRef.current.scrollLeft = bar * gridWidth * zoom;
+                }
+              }}
+            />
           </div>
         </div>
       </div>
@@ -4681,9 +4744,10 @@ export function MidiArrangeView2({
           </div>
         </div>
         
-        {/* Table Container with Scroll */}
+        {/* Table Container with Scroll (UX-P8-002: Ctrl/Alt Wheel Zoom + Hand/Middle-Click Pan) */}
         <div 
           className={`h-full overflow-auto custom-scrollbar relative ${
+            isPanMode ? 'cursor-grab active:cursor-grabbing' :
             selectedTool === 'pencil' ? 'cursor-crosshair' :
             selectedTool === 'move' ? 'cursor-move' :
             selectedTool === 'eraser' ? 'cursor-not-allowed' :
@@ -4692,10 +4756,17 @@ export function MidiArrangeView2({
             'cursor-default'
           }`}
           ref={arrangeRef}
+          onWheel={handleArrangeWheel}
           onScroll={(e) => {
             scheduleScrollUpdate(e.currentTarget.scrollLeft, e.currentTarget.scrollTop);
           }}
-          onMouseDown={handleMouseDown}
+          onMouseDown={(e) => {
+            if (e.button === 1 || isPanMode) {
+              handleArrangePanStart(e);
+              return;
+            }
+            handleMouseDown(e);
+          }}
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
         >
@@ -6913,6 +6984,52 @@ export function MidiArrangeView2({
                       className="relative w-full"
                       style={{ width: timeToPixel(effectiveDuration), height: rowHeight, zIndex: 10, transform: `translateX(-${scrollX}px)` }}
                     >
+                      {/* LIVE-REC-001: Real-Time Growing Soundwave Overlay while Recording */}
+                      {liveRec && liveRec.active && liveRec.trackIndex === at.index && (() => {
+                        const recLeft = timeToPixel(liveRec.startBeat);
+                        const recWidth = Math.max(28, timeToPixel(Math.max(0.1, liveRec.durationBeats)));
+                        const peaks = liveRec.peaks;
+                        const numBins = Math.max(1, peaks.length);
+                        const midY = 50;
+                        return (
+                          <div
+                            className="absolute top-1 bottom-1 rounded-md border-2 border-rose-400 bg-rose-950/75 shadow-[0_0_18px_rgba(244,63,94,0.65)] overflow-hidden pointer-events-none"
+                            style={{ left: recLeft, width: recWidth, zIndex: 40 }}
+                          >
+                            <div className="flex items-center justify-between px-1.5 py-0.5 bg-rose-600/80 text-[9px] font-mono font-black text-white">
+                              <span className="truncate">
+                                ● REC · Take {liveRec.takeNumber} ({liveRec.loopMode.toUpperCase()})
+                              </span>
+                              <span className={liveRec.clipped ? 'text-yellow-200 animate-pulse' : 'text-rose-100'}>
+                                {liveRec.clipped ? 'CLIP!' : `${liveRec.inputPeakDb > -80 ? liveRec.inputPeakDb.toFixed(1) : '-∞'} dB`}
+                              </span>
+                            </div>
+                            <svg
+                              viewBox="0 0 100 100"
+                              preserveAspectRatio="none"
+                              className="w-full h-[calc(100%-16px)] block"
+                            >
+                              <line x1="0" y1={midY} x2="100" y2={midY} stroke="rgba(251,113,133,0.35)" strokeWidth="0.8" />
+                              {peaks.map((pk, idx) => {
+                                const x = (idx / numBins) * 100;
+                                const bw = Math.max(0.4, 100 / numBins);
+                                const h = Math.max(2, Math.min(48, pk * 46));
+                                return (
+                                  <rect
+                                    key={idx}
+                                    x={x}
+                                    y={midY - h}
+                                    width={bw}
+                                    height={h * 2}
+                                    fill={pk > 0.92 ? '#fde047' : '#fb7185'}
+                                    fillOpacity="0.92"
+                                  />
+                                );
+                              })}
+                            </svg>
+                          </div>
+                        );
+                      })()}
                       {laneClips.map((clip) => {
                         const leftPx = timeToPixel(clip.startBeat);
                         const widthPx = Math.max(36, timeToPixel(clip.durationBeats));
@@ -7128,6 +7245,22 @@ export function MidiArrangeView2({
                             >
                               <span className="truncate flex-1 drop-shadow-[0_1px_0_rgba(255,255,255,0.25)]">{clip.name}</span>
                               <div className="flex items-center space-x-1 flex-shrink-0 ml-1">
+                                {clip.muted && (
+                                  <button
+                                    type="button"
+                                    onMouseDown={(e) => e.stopPropagation()}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      const updated = { ...clip, muted: false };
+                                      setAudioClips((prev) => prev.map((x) => (x.id === clip.id ? updated : x)));
+                                      commitAudioClipEdit(updated, false);
+                                    }}
+                                    className="px-1 rounded bg-rose-600 hover:bg-rose-500 text-white text-[8px] font-bold tracking-wide shadow"
+                                    title="This clip is muted (click to unmute immediately)"
+                                  >
+                                    🔇 MUTED
+                                  </button>
+                                )}
                                 {clip.warpEnabled && (
                                   <span className="px-1 rounded bg-black/75 text-emerald-300 text-[8px] font-bold">
                                     {Math.round(bpm)}

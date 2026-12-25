@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { DetachableModalFrame } from './windows/DetachableModalFrame';
 import { JuceBridge, RenderStemOptions, RenderStemResult } from '../services/JuceBridge';
 import { midiEngine } from '../core/MidiEngine';
 import {
@@ -134,8 +135,8 @@ export const StemExportModal: React.FC<StemExportModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-200">
-      <div className="relative w-full max-w-2xl bg-gray-900 border border-cyan-500/30 rounded-2xl shadow-2xl shadow-cyan-950/50 overflow-hidden flex flex-col">
+    <DetachableModalFrame id="stem-export" title="Multi-Track Stem Audio Renderer" icon="📦" isOpen={isOpen} onClose={onClose} defaultWidth={720} defaultHeight={600} zIndex={9610}>
+      <div className="relative w-full bg-gray-900 flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 bg-gray-950/80 border-b border-gray-800">
           <div className="flex items-center space-x-3">
@@ -382,7 +383,7 @@ export const StemExportModal: React.FC<StemExportModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </DetachableModalFrame>
   );
 };
 

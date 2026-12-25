@@ -47,6 +47,8 @@ const dawSdk = {
       liveV3.call("v3.getSessionState", opts),
     batch: (ops: Array<{ method: string; params?: Record<string, unknown> }>) =>
       liveV3.call("v3.batch", { ops }),
+    execDsl: (params: { script: string; label?: string; dryRun?: boolean }) =>
+      liveV3.call("v3.execDsl", params),
     setTransport: (params: { action?: "play" | "stop" | "record"; bpm?: number; loop?: boolean }) =>
       liveV3.call("v3.setTransport", params),
     setLoop: (params: { startBeat: number; endBeat: number; enabled?: boolean }) =>

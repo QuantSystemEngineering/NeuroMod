@@ -30,8 +30,8 @@ describe('Modulation Matrix & JuceBridge Verification Suite', () => {
     delete (global as any).window;
   });
 
-  it('1. Type & Metadata Parity: 20 sources (incl. Harmony/Audio) and 14 destinations accurately defined', () => {
-    expect(MOD_SOURCES.length).toBe(20);
+  it('1. Type & Metadata Parity: 25 sources (incl. Harmony, Chaos, AudioRate) and 14 destinations accurately defined', () => {
+    expect(MOD_SOURCES.length).toBe(25);
     expect(MOD_DESTINATIONS.length).toBe(14);
 
     expect(MOD_SOURCES[0].id).toBe(ModSource.None);
@@ -40,6 +40,11 @@ describe('Modulation Matrix & JuceBridge Verification Suite', () => {
     expect(MOD_SOURCES[7].id).toBe(ModSource.EnvFollower1);
     expect(MOD_SOURCES[9].id).toBe(ModSource.Macro1);
     expect(MOD_SOURCES[16].id).toBe(ModSource.Macro8);
+    expect(MOD_SOURCES[20].id).toBe(ModSource.ChaosLorenz);
+    expect(MOD_SOURCES[21].id).toBe(ModSource.ChaosRossler);
+    expect(MOD_SOURCES[22].id).toBe(ModSource.ChaosHenon);
+    expect(MOD_SOURCES[23].id).toBe(ModSource.AudioRateSub);
+    expect(MOD_SOURCES[24].id).toBe(ModSource.AudioRateReese);
 
     expect(MOD_DESTINATIONS[0].id).toBe(ModDestination.None);
     expect(MOD_DESTINATIONS[1].id).toBe(ModDestination.ReeseCutoff);
@@ -161,5 +166,22 @@ describe('Modulation Matrix & JuceBridge Verification Suite', () => {
     vi.advanceTimersByTime(20);
     const result = await promise;
     expect(result).toBe(true);
+  });
+
+  it('7. GDAW-001: Chaos Attractor bank params, freeze, and deterministic seed in simulation mode', async () => {
+    (JuceBridge as any).instance = undefined;
+    const bridge = JuceBridge.getInstance();
+
+    const ok = await bridge.setChaosParams(4.2, 0.9, true, true, 424242);
+    expect(ok).toBe(true);
+
+    const state = await bridge.getChaosState();
+    expect(state.rateHz).toBeCloseTo(4.2, 2);
+    expect(state.chaosAmount).toBeCloseTo(0.9, 2);
+    expect(state.frozen).toBe(true);
+    expect(state.seed).toBe(424242);
+    expect(Math.abs(state.lorenz)).toBeLessThanOrEqual(1.0);
+    expect(Math.abs(state.rossler)).toBeLessThanOrEqual(1.0);
+    expect(Math.abs(state.henon)).toBeLessThanOrEqual(1.0);
   });
 });

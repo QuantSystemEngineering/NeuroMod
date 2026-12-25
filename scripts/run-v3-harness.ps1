@@ -45,16 +45,31 @@ try {
             & cmake -S (Join-Path $RepoRoot "Source\TracktionV3") -B $buildV3
             if ($LASTEXITCODE -ne 0) { throw "CMake configure failed for Source/TracktionV3" }
         }
-        & cmake --build $buildV3 --target NeuroModV3_Tracktion --config $Config -- /m
-        if ($LASTEXITCODE -ne 0) { throw "CMake build failed for NeuroModV3_Tracktion" }
+        & cmake --build $buildV3 --target NeuroModV3_Tracktion test_v3_headless_contract --config $Config -- /m
+        if ($LASTEXITCODE -ne 0) { throw "CMake build failed for NeuroModV3_Tracktion / test_v3_headless_contract" }
     }
-    $v3Exe = Join-Path $buildV3 "NeuroModV3_Tracktion_artefacts\$Config\NeuroMod v3.exe"
+    $v3Dir = Join-Path $buildV3 "NeuroModV3_Tracktion_artefacts\$Config"
+    $v3ExeItem = Get-ChildItem -Path $v3Dir -Filter "NeuroMod v3*.exe" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    $v3Exe = if ($v3ExeItem) { $v3ExeItem.FullName } else { Join-Path $v3Dir "NeuroMod v3.13.exe" }
     if (Test-Path $v3Exe) {
         $exeSizeMb = [math]::Round((Get-Item $v3Exe).Length / 1MB, 2)
-        Record-Result "NeuroMod v3 Binary" $true "Verified NeuroMod v3.exe ($exeSizeMb MB)"
+        Record-Result "NeuroMod v3 Binary" $true "Verified $(Split-Path $v3Exe -Leaf) ($exeSizeMb MB)"
     } else {
         Record-Result "NeuroMod v3 Binary" $false "Missing $v3Exe (run without -SkipBuild)"
         $OverallOk = $false
+    }
+
+    # 2b. Headless V3 4-Second Audio & MAGDA-Style DSL Contract Test
+    $contractExe = Join-Path $buildV3 "test_v3_headless_contract_artefacts\$Config\test_v3_headless_contract.exe"
+    if (Test-Path $contractExe) {
+        Write-Host "`n--- [2b/4] Headless V3 4s Audio & DSL Contract Test ---" -ForegroundColor Yellow
+        & $contractExe
+        if ($LASTEXITCODE -eq 0) {
+            Record-Result "V3 Headless Contract" $true "Headless Tracktion + DSL + Undo/Redo + 4s Render passed"
+        } else {
+            Record-Result "V3 Headless Contract" $false "test_v3_headless_contract exited with $LASTEXITCODE"
+            $OverallOk = $false
+        }
     }
 
     # 3. Frontend Build / Lint / Type-Check / Vitest + Optional Dist Sync

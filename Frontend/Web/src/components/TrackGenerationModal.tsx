@@ -1,4 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import { DetachableModalFrame } from './windows/DetachableModalFrame';
+import { MidiLearnable } from './controls/MidiLearnable';
 import { MidiTrack, MidiNote } from '../core/MidiEngine';
 import { HarmonicContainer, SymbolicHarmonicEngine, ScaleMode } from '../core/SymbolicHarmonicEngine';
 import { DnbEngine, BREAK_DNA_PROFILES } from '../core/DnbEngine';
@@ -8,6 +10,7 @@ import {
   GrooveDNAName,
   ComplexityLevel
 } from '../core/MusicalAssetGeneratorEngine';
+import { mutateNotesDeterministically } from '../core/SeededPrng';
 import { libraryVault, SubgenreTag } from '../core/LibraryVault';
 import { neuroModHarmonyEngine } from '../core/NeuroModHarmonyEngine';
 import { registerCustomFigure } from '../core/NeuroModHarmonyFigures';
@@ -141,6 +144,8 @@ export const TrackGenerationModal: React.FC<TrackGenerationModalProps> = ({
   const [archetype, setArchetype] = useState<PatternArchetype>('auto');
   const [rhythmSeed, setRhythmSeed] = useState<number>(() => MusicalAssetGeneratorEngine.createRandomSeed());
   const [pitchSeed, setPitchSeed] = useState<number>(() => MusicalAssetGeneratorEngine.createRandomSeed());
+  const [seedFrozen, setSeedFrozen] = useState<boolean>(false);
+  const [mutateAmount, setMutateAmount] = useState<number>(0);
   const [euclideanHits, setEuclideanHits] = useState<number>(5);
   const [euclideanSteps, setEuclideanSteps] = useState<number>(16);
   const [turnaroundFills, setTurnaroundFills] = useState<boolean>(true);
@@ -459,6 +464,12 @@ export const TrackGenerationModal: React.FC<TrackGenerationModalProps> = ({
   const handleApply = () => {
     stopAudition();
     setIsAuditioning(false);
+    const finalReport = mutateNotesDeterministically(previewAsset.notes, {
+      seed: rhythmSeed ^ pitchSeed,
+      frozen: seedFrozen,
+      mutateAmount,
+      isDrumTrack: isDrums
+    });
     onGenerate(
       {
         trackIndex,
@@ -476,7 +487,7 @@ export const TrackGenerationModal: React.FC<TrackGenerationModalProps> = ({
         pitchSeed,
         dnaCode: previewAsset.dnaCode
       },
-      previewAsset.notes
+      finalReport.notes
     );
     onClose();
   };
@@ -488,8 +499,8 @@ export const TrackGenerationModal: React.FC<TrackGenerationModalProps> = ({
   const pitchSpan = Math.max(12, pitchMaxBound - pitchMinBound + 1);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 font-sans select-none animate-fade-in">
-      <div className="bg-[#0e0c1f] border border-cyan-800/60 rounded-2xl w-full max-w-2xl shadow-2xl flex flex-col overflow-hidden text-gray-200">
+    <DetachableModalFrame id="track-generator" title={`Track Generator: ${track.name}`} icon="✨" isOpen={isOpen} onClose={() => { stopAudition(); setIsAuditioning(false); onClose(); }} defaultWidth={720} defaultHeight={680} zIndex={9640}>
+      <div className="bg-[#0e0c1f] w-full flex flex-col text-gray-200 font-sans select-none">
         {/* Header */}
         <div className="p-4 bg-gradient-to-r from-[#171433] to-[#0d0b1d] border-b border-cyan-900/40 flex items-center justify-between">
           <div className="flex items-center space-x-3">
@@ -923,6 +934,85 @@ export const TrackGenerationModal: React.FC<TrackGenerationModalProps> = ({
               />
             </div>
           )}
+
+          {/* Section 5: GDAW-002 Inspectable Generative Control Plane (Seed Freeze, Mutate & Rules) */}
+          <div className="p-3 rounded-xl bg-[#0e101f] border border-cyan-500/30 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[11px] font-mono">
+                <span className="text-cyan-300 font-bold">🧬 GENERATIVE CONTROL PLANE</span>
+                <span className="px-1.5 py-0.5 rounded bg-gray-900 border border-gray-700 text-gray-300">
+                  R:{rhythmSeed} / P:{pitchSeed}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSeedFrozen(f => !f)}
+                  className={`px-2 py-0.5 rounded border font-mono text-[10px] font-bold transition ${
+                    seedFrozen
+                      ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                      : 'bg-gray-900 border-gray-700 text-gray-300 hover:border-cyan-500/50'
+                  }`}
+                >
+                  {seedFrozen ? '❄️ SEED FROZEN' : '❄️ Freeze Seed'}
+                </button>
+                <button
+                  type="button"
+                  disabled={seedFrozen}
+                  onClick={() => {
+                    if (seedFrozen) return;
+                    setRhythmSeed(MusicalAssetGeneratorEngine.createRandomSeed());
+                    setPitchSeed(MusicalAssetGeneratorEngine.createRandomSeed());
+                  }}
+                  className="px-2 py-0.5 rounded border border-purple-500/40 bg-purple-950/40 text-purple-200 disabled:opacity-40 font-mono text-[10px] font-bold"
+                >
+                  🎲 Re-Seed
+                </button>
+              </div>
+            </div>
+
+            <MidiLearnable
+              targetId="gen_mutate_pct"
+              label="Generative Mutate %"
+              module="Generative"
+              onMidiValue={(n) => { if (!seedFrozen) setMutateAmount(Number(n.toFixed(2))); }}
+            >
+            <div className="flex items-center gap-3 text-[10px] font-mono">
+              <span className="text-gray-400 uppercase">Mutate %</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                disabled={seedFrozen}
+                value={Math.round(mutateAmount * 100)}
+                onChange={e => setMutateAmount(Number(e.target.value) / 100)}
+                className="flex-1 accent-cyan-400 h-1.5 bg-gray-800 rounded-lg disabled:opacity-40"
+              />
+              <span className="w-10 text-right text-cyan-300 font-bold">{Math.round(mutateAmount * 100)}%</span>
+            </div>
+            </MidiLearnable>
+
+            <div className="flex flex-wrap gap-1.5 text-[9px] font-mono text-gray-300">
+              <span className="px-1.5 py-0.5 rounded bg-gray-900/80 border border-gray-800">
+                DNA: {grooveDNA}
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-gray-900/80 border border-gray-800">
+                Archetype: {archetype}
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-gray-900/80 border border-gray-800">
+                Notes: {mutateNotesDeterministically(previewAsset.notes, {
+                  seed: rhythmSeed ^ pitchSeed,
+                  frozen: seedFrozen,
+                  mutateAmount,
+                  isDrumTrack: isDrums
+                }).notes.length}
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-gray-900/80 border border-gray-800">
+                {seedFrozen ? 'Deterministic Lock Active' : 'Steerable Live Mutation'}
+              </span>
+            </div>
+          </div>
         </div>
 
         {/* Footer Actions */}
@@ -960,6 +1050,6 @@ export const TrackGenerationModal: React.FC<TrackGenerationModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </DetachableModalFrame>
   );
 };

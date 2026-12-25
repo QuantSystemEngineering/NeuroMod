@@ -564,6 +564,9 @@ void DSGNRGAudioProcessor::copyTimelineDataTo(DSGNRGAudioProcessor& dest)
 void DSGNRGAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
     juce::ScopedNoDenormals noDenormals;
+    NEUROMOD_ASSERT_AUDIO_THREAD();
+    const auto& activeRoutingShadow = routingShadowSlot.acquireForAudioThread();
+    juce::ignoreUnused(activeRoutingShadow);
     const int numSamples = buffer.getNumSamples();
     double sampleRate = getSampleRate();
     if (sampleRate <= 0.0) sampleRate = 44100.0;
@@ -652,7 +655,8 @@ void DSGNRGAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     drumBusRouting.masterBuf = (masterBuf.getNumChannels() >= 2) ? &masterBuf : nullptr;
 
     // 3. Playhead & Transport Synchronization (Sample-Accurate Sub-Slices)
-    if (useHostTransport.load(std::memory_order_relaxed))
+    // AUDIO-FIX-002: Never let host transport override Standalone playback
+    if (wrapperType != wrapperType_Standalone && useHostTransport.load(std::memory_order_relaxed))
     {
         if (auto* playHead = getPlayHead())
         {
@@ -685,13 +689,22 @@ void DSGNRGAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     const int sliceCount = transportController.advanceBlockSlices(numSamples, slices);
 
     const bool isNowPlaying = transportController.isPlaying();
-    if (transportFadeState != TransportFadeState::FadingOut)
+    const bool wantsFadeIn = fadeInRequested.exchange(false, std::memory_order_acq_rel)
+                          || (!lastBlockWasPlaying && isNowPlaying);
+    if (wantsFadeIn && isNowPlaying)
     {
-        if (fadeInRequested.exchange(false, std::memory_order_acq_rel) || (!lastBlockWasPlaying && isNowPlaying))
+        // AUDIO-FIX-001: Immediately cancel any in-flight FadingOut on rapid Pause -> Play
+        // so killAllVoicesOnAudioThread() never wipes newly resumed playback.
+        const int fadeSamples = std::max(64, static_cast<int>(0.004 * sampleRate));
+        if (transportFadeState == TransportFadeState::FadingOut)
+        {
+            transportFadeState = TransportFadeState::FadingIn;
+            transportFadeStep = std::max(1.0e-4f, (1.0f - transportFadeGain) / static_cast<float>(fadeSamples));
+        }
+        else
         {
             transportFadeState = TransportFadeState::FadingIn;
             transportFadeGain = 0.0f;
-            const int fadeSamples = std::max(64, static_cast<int>(0.004 * sampleRate));
             transportFadeStep = 1.0f / static_cast<float>(fadeSamples);
         }
     }
@@ -799,6 +812,22 @@ void DSGNRGAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     {
         const auto msg = metadata.getMessage();
         const int ch = msg.getChannel();
+        // MIDI-LEARN-002: Capture hardware/host CC & Note-On into lock-free ring buffer (zero-alloc)
+        if (msg.isController())
+        {
+            pushMidiLearnEventRT(0,
+                                 static_cast<uint8_t>(std::max(0, ch - 1)),
+                                 static_cast<uint8_t>(msg.getControllerNumber() & 0x7F),
+                                 static_cast<uint8_t>(msg.getControllerValue() & 0x7F));
+        }
+        else if (msg.isNoteOn() && msg.getVelocity() > 0)
+        {
+            pushMidiLearnEventRT(1,
+                                 static_cast<uint8_t>(std::max(0, ch - 1)),
+                                 static_cast<uint8_t>(msg.getNoteNumber() & 0x7F),
+                                 static_cast<uint8_t>(msg.getVelocity() & 0x7F));
+        }
+
         if (ch == 10 && msg.isNoteOn() && msg.getNoteNumber() == 36)
         {
             for (auto* voice : cachedSubVoices)
@@ -837,6 +866,12 @@ void DSGNRGAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 lfoVal);
         }
         modMatrix.setSourceValue(DSGNRG::DSP::ModSource::EnvFollower1, envFollowerState);
+
+        // GDAW-001: Advance Chaotic Attractor Bank (Lorenz / Rössler / Hénon)
+        chaosBank.processBlock(numSamples, sampleRate);
+        modMatrix.setSourceValue(DSGNRG::DSP::ModSource::ChaosLorenz, chaosBank.getLorenzValue());
+        modMatrix.setSourceValue(DSGNRG::DSP::ModSource::ChaosRossler, chaosBank.getRosslerValue());
+        modMatrix.setSourceValue(DSGNRG::DSP::ModSource::ChaosHenon, chaosBank.getHenonValue());
     }
 
     DSGNRG::Core::RealtimeEvent busEv;
@@ -985,6 +1020,12 @@ void DSGNRGAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     renderToBusOrMaster(synthSub, subBuf);     // Channel 1 -> Sub Bass Out (or Master)
     renderToBusOrMaster(synthReese, reeseBuf); // Channel 2 -> Reese Out (or Master)
     renderToBusOrMaster(synthPad, padsBuf);    // Channel 3/4 -> Pads Out (or Master)
+
+    // GDAW-001: Feed audio-rate modulation taps from Sub & Reese buses into ModulationMatrix
+    if (subBuf.getNumChannels() > 0)
+        modMatrix.pushAudioRateTap(DSGNRG::DSP::ModSource::AudioRateSub, subBuf.getReadPointer(0), numSamples);
+    if (reeseBuf.getNumChannels() > 0)
+        modMatrix.pushAudioRateTap(DSGNRG::DSP::ModSource::AudioRateReese, reeseBuf.getReadPointer(0), numSamples);
 
     // Render Native Drum Sampler directly to drumBusRouting buffers (Bus 1 kick, Bus 2 snare, Bus 3 breaks, fallback masterBuf)
     synthDrums.renderNextBlock(masterBuf, midiMessages, 0, numSamples);
@@ -1834,6 +1875,104 @@ bool DSGNRGAudioProcessor::exportArrangementToMidiFile(const juce::File& outputF
         return false;
 
     return midiFile.writeTo(outStream, 1);
+}
+
+// ==============================================================================
+// ARCH-P12-001/002: Layer 1 ProjectDocument -> Layer 2 Headless Shadow-Copy Sync
+// ==============================================================================
+void DSGNRGAudioProcessor::publishDocumentShadowSnapshot()
+{
+    const auto snap = projectDocument.compileRoutingSnapshot();
+    routingShadowSlot.publish(snap);
+
+    channelMuteMask.store(snap.muteMask, std::memory_order_relaxed);
+    channelSoloMask.store(snap.soloMask, std::memory_order_relaxed);
+    masterVolumeGain.store(snap.masterGain, std::memory_order_relaxed);
+    masterMonitorMono.store(snap.monoMonitor, std::memory_order_relaxed);
+    transportController.setBpm(snap.bpm);
+    transportController.setLoopRangeBeats(snap.loopStartBeats, snap.loopEndBeats, snap.loopEnabled);
+
+    std::vector<FlatMidiEvent> events;
+    const auto tracks = projectDocument.getRoot().getChildWithName(DSGNRG::Core::ProjectDocument::ID_TRACKS);
+    const double sr = getSampleRate() > 1000.0 ? getSampleRate() : 48000.0;
+    const double secPerBeat = 60.0 / std::max(40.0, snap.bpm);
+    for (int i = 0; i < tracks.getNumChildren(); ++i)
+    {
+        const auto trk = tracks.getChild(i);
+        const int ch = juce::jlimit(1, 16, static_cast<int>(trk.getProperty("channel", 1)));
+        for (int n = 0; n < trk.getNumChildren(); ++n)
+        {
+            const auto note = trk.getChild(n);
+            const int pitch = juce::jlimit(0, 127, static_cast<int>(note.getProperty("pitch", 60)));
+            const double startBeat = std::max(0.0, static_cast<double>(note.getProperty("start", 0.0)));
+            const double durBeats = std::max(0.05, static_cast<double>(note.getProperty("duration", 0.25)));
+            const juce::uint8 vel = static_cast<juce::uint8>(juce::jlimit(1, 127, static_cast<int>(note.getProperty("velocity", 100))));
+            const double onSample = startBeat * secPerBeat * sr;
+            const double offSample = (startBeat + durBeats) * secPerBeat * sr;
+            events.push_back({ onSample, juce::MidiMessage::noteOn(ch, pitch, vel) });
+            events.push_back({ offSample, juce::MidiMessage::noteOff(ch, pitch) });
+        }
+    }
+    if (!events.empty())
+    {
+        std::sort(events.begin(), events.end(), [](const FlatMidiEvent& a, const FlatMidiEvent& b) {
+            return a.samplePos < b.samplePos;
+        });
+        sequenceSlots[sequenceWriterSlot] = std::move(events);
+        sequenceWriterSlot = static_cast<uint8_t>(
+            sequenceMiddleAndDirty.exchange(
+                static_cast<uint8_t>(sequenceWriterSlot | 0x04u),
+                std::memory_order_acq_rel) & 0x03u);
+    }
+}
+
+bool DSGNRGAudioProcessor::dispatchDocumentCommand(const juce::String& type, const juce::var& payload)
+{
+    const bool ok = projectDocument.dispatchCommand(type, payload);
+    if (!ok)
+        return false;
+
+    publishDocumentShadowSnapshot();
+
+    if (type == "transport.play")
+    {
+        setUseHostTransport(false);
+        const auto t = projectDocument.getRoot().getChildWithName(DSGNRG::Core::ProjectDocument::ID_TRANSPORT);
+        const double posBeats = static_cast<double>(t.getProperty("positionBeats", 0.0));
+        const double bpm = std::max(40.0, static_cast<double>(t.getProperty("bpm", 174.0)));
+        const double sr = getSampleRate() > 1000.0 ? getSampleRate() : 48000.0;
+        transportController.setPositionSamples(static_cast<int64_t>((posBeats / (bpm / 60.0)) * sr));
+        requestTransportFadeIn();
+        transportController.play();
+    }
+    else if (type == "transport.pause")
+    {
+        transportController.pause();
+        stopAllVoices();
+    }
+    else if (type == "transport.stop")
+    {
+        transportController.pause();
+        transportController.setPositionSamples(0);
+        stopAllVoices();
+    }
+    return true;
+}
+
+bool DSGNRGAudioProcessor::undoDocument()
+{
+    if (!projectDocument.undo())
+        return false;
+    publishDocumentShadowSnapshot();
+    return true;
+}
+
+bool DSGNRGAudioProcessor::redoDocument()
+{
+    if (!projectDocument.redo())
+        return false;
+    publishDocumentShadowSnapshot();
+    return true;
 }
 
 // This creates new instances of the plugin

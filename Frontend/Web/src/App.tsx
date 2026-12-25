@@ -13,6 +13,12 @@ import { DetachableWindow } from './components/windows/DetachableWindow';
 import { WindowablePanelId } from './types/ModularGraphTypes';
 import { MasterTempoWidget } from './components/transport/MasterTempoWidget';
 import { TransportTimeDisplay } from './components/transport/TransportTimeDisplay';
+import { DetachableTransportBar } from './components/transport/DetachableTransportBar';
+import { MidiMappingManagerModal } from './components/MidiMappingManagerModal';
+import { MidiLearnable } from './components/controls/MidiLearnable';
+import { midiLearnService } from './services/MidiLearnService';
+import { StudioHintBar } from './components/layout/StudioHintBar';
+import { uiHintService } from './services/UiHintService';
 import { SystemLogsPanel, StatusBarLatestLog } from './components/logs/SystemLogsPanel';
 import { playheadStore } from './services/PlayheadStore';
 import { logStore } from './services/LogStore';
@@ -58,8 +64,10 @@ const HarmonicProgressionCanvas = lazy(() => import('./components/HarmonicProgre
 const SettingsPanel = lazy(() => import('./components/Settings').then(m => ({ default: m.Settings })));
 const MagentaAiPanel = lazy(() => import('./components/MagentaAiPanel').then(m => ({ default: m.MagentaAiPanel })));
 const TracktionEngineDeck = lazy(() => import('./components/TracktionEngineDeck').then(m => ({ default: m.TracktionEngineDeck })));
+const DslCommandConsoleModal = lazy(() => import('./components/tracktion/DslCommandConsoleModal').then(m => ({ default: m.DslCommandConsoleModal })));
 const LiveLooperPanel = lazy(() => import('./components/LiveLooperPanel').then(m => ({ default: m.LiveLooperPanel })));
 import { CommandPaletteModal, type CommandPaletteAction } from './components/CommandPaletteModal';
+import { DetachableModalFrame } from './components/windows/DetachableModalFrame';
 import { LeftTrackInspector } from './components/LeftTrackInspector';
 import { ModuleHelpDrawer } from './components/ModuleHelpDrawer';
 
@@ -70,9 +78,22 @@ function InteractiveComposerDemo() {
   const [canRedo, setCanRedo] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [commandPaletteShortcuts, setCommandPaletteShortcuts] = useState(false);
+  const [dslConsoleOpen, setDslConsoleOpen] = useState(false);
   const [showModuleHelp, setShowModuleHelp] = useState(false);
   const [showLeftInspector, setShowLeftInspector] = useState(false);
   const [bottomDockTab, setBottomDockTab] = useState<'none' | 'piano' | 'mixer' | 'tracktion' | 'looper' | 'audio'>('none');
+  const [openFloatingPanels, setOpenFloatingPanels] = useState<string[]>([]);
+  const openFloatingPanel = useCallback((panelId: string) => {
+    setOpenFloatingPanels((prev) => (prev.includes(panelId) ? prev : [...prev, panelId]));
+  }, []);
+  const closeFloatingPanel = useCallback((panelId: string) => {
+    setOpenFloatingPanels((prev) => prev.filter((id) => id !== panelId));
+  }, []);
+  const toggleFloatingPanel = useCallback((panelId: string) => {
+    setOpenFloatingPanels((prev) => (prev.includes(panelId) ? prev.filter((id) => id !== panelId) : [...prev, panelId]));
+  }, []);
+  void bottomDockTab;
+  void setBottomDockTab;
   const [bottomDockHeight, setBottomDockHeight] = useState<number>(340);
   const dockResizeRef = useRef<{ startY: number; startH: number } | null>(null);
 
@@ -99,6 +120,9 @@ function InteractiveComposerDemo() {
         e.preventDefault();
         setCommandPaletteShortcuts(false);
         setCommandPaletteOpen((v) => !v);
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        setDslConsoleOpen((v) => !v);
       } else if (!inInput && e.key === '?' && e.shiftKey) {
         e.preventDefault();
         setCommandPaletteShortcuts(true);
@@ -108,23 +132,23 @@ function InteractiveComposerDemo() {
         setShowLeftInspector((v) => !v);
       } else if (e.altKey && e.key === '1') {
         e.preventDefault();
-        setBottomDockTab((v) => (v === 'piano' ? 'none' : 'piano'));
+        toggleFloatingPanel('midi-editor');
       } else if (e.altKey && e.key === '2') {
         e.preventDefault();
-        setBottomDockTab((v) => (v === 'mixer' ? 'none' : 'mixer'));
+        toggleFloatingPanel('mixer');
       } else if (e.altKey && e.key === '3') {
         e.preventDefault();
-        setBottomDockTab((v) => (v === 'tracktion' ? 'none' : 'tracktion'));
+        toggleFloatingPanel('tracktion');
       } else if (e.altKey && e.key === '4') {
         e.preventDefault();
-        setBottomDockTab((v) => (v === 'looper' ? 'none' : 'looper'));
+        toggleFloatingPanel('looper');
       } else if (e.altKey && e.key === '5') {
         e.preventDefault();
-        setBottomDockTab((v) => (v === 'audio' ? 'none' : 'audio'));
+        toggleFloatingPanel('audio');
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    const onOpenAudioEditor = () => setBottomDockTab('audio');
+    const onOpenAudioEditor = () => openFloatingPanel('audio');
     window.addEventListener('neuromod:openAudioEditor', onOpenAudioEditor);
     const unsubMcpSync = JuceBridge.getInstance().on('mcpLiveSync', (payload: any) => {
       if (!payload || typeof payload !== 'object') return;
@@ -215,8 +239,49 @@ function InteractiveComposerDemo() {
   const [savedVersions, setSavedVersions] = useState<SavedVersion[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [aiModelLoaded, setAiModelLoaded] = useState(false);
-  const [mainView, setMainView] = useState<'modular' | 'arrange' | 'midi-editor' | 'trainer' | 'automation' | 'mixer' | 'reaper' | 'synth' | 'matrix' | 'sampler' | 'library' | 'tracker' | 'ai-assist' | 'magenta' | 'tracktion' | 'harmony' | 'workspace' | 'settings'>('arrange');
+  type WorkspaceViewId = 'modular' | 'arrange' | 'midi-editor' | 'trainer' | 'automation' | 'mixer' | 'reaper' | 'synth' | 'matrix' | 'sampler' | 'library' | 'tracker' | 'ai-assist' | 'magenta' | 'tracktion' | 'harmony' | 'workspace' | 'settings';
+  const [mainView, setMainViewRaw] = useState<WorkspaceViewId>('arrange');
+  const setMainView = useCallback((nextOrFn: WorkspaceViewId | ((prev: WorkspaceViewId) => WorkspaceViewId)) => {
+    const resolved = typeof nextOrFn === 'function' ? nextOrFn('arrange') : nextOrFn;
+    if (resolved === 'arrange') {
+      setMainViewRaw('arrange');
+    } else {
+      openFloatingPanel(resolved);
+    }
+  }, [openFloatingPanel]);
   const [isRecordingTransport, setIsRecordingTransport] = useState<boolean>(false);
+  const [loopRecordMode, setLoopRecordMode] = useState<'takes' | 'overdub' | 'replace'>('takes');
+  const [recordSourceMode, setRecordSourceMode] = useState<'auto' | 'resample' | 'hardware'>('auto');
+  const [countInBars, setCountInBars] = useState<0 | 1 | 2>(0);
+  const [countInRemaining, setCountInRemaining] = useState<number>(0);
+  const [showDetachedTransport, setShowDetachedTransport] = useState<boolean>(false);
+  const [showMidiMapManager, setShowMidiMapManager] = useState<boolean>(false);
+  const [focusMode, setFocusMode] = useState<boolean>(false);
+  const [midiMapMode, setMidiMapMode] = useState<boolean>(() => midiLearnService.isMapMode());
+  const [midiMappingCount, setMidiMappingCount] = useState<number>(() => midiLearnService.getMappings().length);
+
+  // MIDI-LEARN-003: Subscribe to global MIDI Map Mode & Ctrl+M shortcut
+  useEffect(() => {
+    const unsub = midiLearnService.subscribe((all, _armed, isMap) => {
+      setMidiMapMode(isMap);
+      setMidiMappingCount(all.length);
+    });
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'm') {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        e.preventDefault();
+        midiLearnService.toggleMapMode();
+      } else if (e.key === 'Escape' && midiLearnService.isMapMode()) {
+        midiLearnService.setMapMode(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      unsub();
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
   const [isMetronomeOn, setIsMetronomeOn] = useState<boolean>(false);
   const lastNonSettingsViewRef = useRef<typeof mainView>('arrange');
   if (mainView !== 'settings') {
@@ -237,11 +302,19 @@ function InteractiveComposerDemo() {
   const [showProjectMenu, setShowProjectMenu] = useState<boolean>(false);
   const [engineInfo, setEngineInfo] = useState<{ version?: string; backend?: string } | null>(null);
 
+  const buildVersion = typeof __NEUROMOD_VERSION__ !== 'undefined' ? __NEUROMOD_VERSION__ : '3.0.0';
+  const displayVersion = engineInfo?.version || buildVersion;
+
   useEffect(() => {
     void JuceBridge.getInstance().getEngineInfo().then((info) => {
       if (info && info.backend) setEngineInfo(info);
     });
   }, []);
+
+  useEffect(() => {
+    const backendSuffix = engineInfo?.backend ? ` — ${engineInfo.backend}` : '';
+    document.title = `NeuroMod v${displayVersion}${backendSuffix}`;
+  }, [displayVersion, engineInfo?.backend]);
   const [projectName, setProjectName] = useState<string>('My DNB NeuroTrack');
   const {
     windows: managedWindows,
@@ -1367,7 +1440,7 @@ function InteractiveComposerDemo() {
             <div className="text-lg font-black tracking-wider bg-gradient-to-r from-emerald-400 via-purple-300 to-cyan-400 bg-clip-text text-transparent flex items-center space-x-1.5 select-none">
               <span>⚡ NEUROMOD</span>
               <span className="text-[10px] px-1.5 py-0.5 bg-purple-950/80 text-purple-300 border border-purple-800/60 rounded font-mono font-semibold">
-                v{engineInfo?.version || '3.0.0'}
+                v{displayVersion}
               </span>
               {engineInfo?.backend && (
                 <span className="text-[9px] px-1.5 py-0.5 bg-emerald-950/80 text-emerald-300 border border-emerald-500/50 rounded font-mono font-bold uppercase">
@@ -1392,6 +1465,22 @@ function InteractiveComposerDemo() {
                   title="Tracktion Engine Redo"
                 >
                   ↷ Redo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDslConsoleOpen(true)}
+                  className="px-1.5 py-0.5 rounded bg-cyan-950/80 hover:bg-cyan-800 border border-cyan-500/40 text-cyan-200 font-bold"
+                  title="Open MAGDA-Style Symbolic Command DSL & Undo Inspector (Ctrl+Shift+D)"
+                >
+                  ⌘ DSL
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void JuceBridge.getInstance().openTracktionAudioSettings()}
+                  className="px-1.5 py-0.5 rounded bg-indigo-950/80 hover:bg-indigo-800 border border-indigo-500/40 text-indigo-200 font-bold"
+                  title="Open Tracktion Engine ASIO / WASAPI Audio & MIDI Hardware Settings"
+                >
+                  🎛️ Audio I/O
                 </button>
                 <button
                   type="button"
@@ -1643,6 +1732,16 @@ function InteractiveComposerDemo() {
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
 
+            <MidiLearnable
+              targetId="transport_play_pause"
+              label="Transport Play/Pause"
+              module="Transport"
+              mode="toggle"
+              onMidiValue={() => {
+                if (isPlaying) midiEngine.pause();
+                else midiEngine.play();
+              }}
+            >
             <button
               onClick={() => {
                 if (isPlaying) {
@@ -1672,6 +1771,7 @@ function InteractiveComposerDemo() {
                 </>
               )}
             </button>
+            </MidiLearnable>
 
             <button
               onClick={() => {
@@ -1690,26 +1790,39 @@ function InteractiveComposerDemo() {
               <Square className="w-3.5 h-3.5" />
             </button>
 
-            {/* Main Transport Record Button (MIDI + Audio Capture) */}
+            {/* Main Transport Record Button (MIDI + Audio Capture + Count-In) */}
             <button
               onClick={async () => {
                 const bridge = JuceBridge.getInstance();
                 if (!isRecordingTransport) {
+                  if (countInBars > 0 && countInRemaining === 0) {
+                    const totalBeats = countInBars * 4;
+                    const beatMs = Math.round((60 / Math.max(40, composerState.tempo)) * 1000);
+                    if (bridge.isNative() && !isMetronomeOn) void bridge.setMetronomeEnabled(true);
+                    for (let b = totalBeats; b >= 1; b--) {
+                      setCountInRemaining(b);
+                      await new Promise((r) => setTimeout(r, beatMs));
+                    }
+                    setCountInRemaining(0);
+                  }
                   setIsRecordingTransport(true);
                   midiEngine.startRecording(midiTracks[activeMidiEditorTrack]?.id);
                   if (bridge.isNative()) {
+                    await bridge.setLoopRecordMode(loopRecordMode);
+                    await bridge.setRecordSource(recordSourceMode);
                     await bridge.setRecordArmed(true);
                     await bridge.startRecording();
                   } else {
                     void midiEngine.play();
                   }
-                  addLog('🔴 Transport Recording STARTED (Live MIDI & Audio capture active)');
+                  addLog(`🔴 Transport Recording STARTED (mode=${loopRecordMode}, src=${recordSourceMode})`);
                 } else {
                   setIsRecordingTransport(false);
+                  setCountInRemaining(0);
                   midiEngine.stopRecording();
                   if (bridge.isNative()) {
                     const res = await bridge.stopRecording();
-                    addLog(`⏹️ Recording STOPPED (Audio clip: ${res?.audioClipId || 'none'}, MIDI events: ${res?.midiEventCount ?? 0})`, 'success');
+                    addLog(`⏹️ Recording STOPPED (Audio clip: ${res?.audioClipId || 'committed'}, MIDI events: ${res?.midiEventCount ?? 0})`, 'success');
                   } else {
                     midiEngine.pause();
                     addLog('⏹️ Transport Recording STOPPED');
@@ -1717,15 +1830,61 @@ function InteractiveComposerDemo() {
                 }
               }}
               className={`px-2.5 py-1.5 rounded-md font-mono font-extrabold text-[11px] flex items-center space-x-1 transition-all active:scale-95 border ${
-                isRecordingTransport
-                  ? 'bg-rose-600 hover:bg-rose-500 text-white border-rose-400 shadow-[0_0_14px_rgba(244,63,94,0.85)] animate-pulse'
-                  : 'bg-rose-950/60 hover:bg-rose-900/80 text-rose-300 border-rose-700/50'
+                countInRemaining > 0
+                  ? 'bg-amber-500 text-black border-amber-300 shadow-[0_0_14px_rgba(245,158,11,0.85)] animate-pulse'
+                  : isRecordingTransport
+                    ? 'bg-rose-600 hover:bg-rose-500 text-white border-rose-400 shadow-[0_0_14px_rgba(244,63,94,0.85)] animate-pulse'
+                    : 'bg-rose-950/60 hover:bg-rose-900/80 text-rose-300 border-rose-700/50'
               }`}
               title={isRecordingTransport ? 'Stop Live Recording & Commit Take' : 'Start Live MIDI & Audio Recording'}
             >
               <Circle className="w-3 h-3 fill-current" />
-              <span>REC</span>
+              <span>{countInRemaining > 0 ? `IN ${countInRemaining}` : 'REC'}</span>
             </button>
+
+            {/* Loop Record Mode + Source + Count-In Compact Strip */}
+            <div className="flex items-center space-x-1 text-[9px] font-mono">
+              <select
+                value={loopRecordMode}
+                onChange={(e) => {
+                  const m = e.target.value as 'takes' | 'overdub' | 'replace';
+                  setLoopRecordMode(m);
+                  void JuceBridge.getInstance().setLoopRecordMode(m);
+                }}
+                className="bg-[#121521] border border-rose-500/30 rounded px-1 py-1 text-rose-200 outline-none cursor-pointer"
+                title="Loop Recording Mode: Takes (mute old takes), Overdub (layer sound-on-sound), Replace (overwrite previous pass)"
+              >
+                <option value="takes">🎙️ Takes</option>
+                <option value="overdub">🔁 Overdub</option>
+                <option value="replace">✂️ Replace</option>
+              </select>
+              <select
+                value={recordSourceMode}
+                onChange={(e) => {
+                  const s = e.target.value as 'auto' | 'resample' | 'hardware';
+                  setRecordSourceMode(s);
+                  void JuceBridge.getInstance().setRecordSource(s);
+                }}
+                className="bg-[#121521] border border-cyan-500/30 rounded px-1 py-1 text-cyan-200 outline-none cursor-pointer"
+                title="Recording Input Source: Auto, Internal Master Resample, or Hardware Mic/Line"
+              >
+                <option value="auto">Auto In</option>
+                <option value="resample">Master Bus</option>
+                <option value="hardware">Mic/Line</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => setCountInBars((c) => (c === 0 ? 1 : c === 1 ? 2 : 0))}
+                className={`px-1.5 py-1 rounded border font-bold ${
+                  countInBars > 0
+                    ? 'bg-amber-950/70 border-amber-400/50 text-amber-200'
+                    : 'bg-[#121521] border-white/10 text-gray-400 hover:text-gray-200'
+                }`}
+                title="Recording Count-In Pre-Roll (Off / 1 Bar / 2 Bars)"
+              >
+                {countInBars === 0 ? 'Pre:Off' : `Pre:${countInBars}B`}
+              </button>
+            </div>
 
             {/* Sample-Accurate Metronome Click Toggle */}
             <button
@@ -1814,7 +1973,71 @@ function InteractiveComposerDemo() {
             </div>
 
             <TransportTimeDisplay tempo={composerState.tempo} />
+            <button
+              type="button"
+              onClick={() => midiLearnService.toggleMapMode()}
+              className={`px-2 py-1 rounded border text-[10px] font-mono font-bold transition ${
+                midiMapMode
+                  ? 'bg-fuchsia-600 border-fuchsia-300 text-white shadow-[0_0_10px_rgba(217,70,239,0.6)] animate-pulse'
+                  : 'bg-slate-900/80 border-slate-700 text-fuchsia-300 hover:border-fuchsia-500/60'
+              }`}
+              title="Toggle Global MIDI Learn / Map Mode (Ctrl+M)"
+            >
+              🎹 MIDI{midiMappingCount > 0 ? ` (${midiMappingCount})` : ''}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowMidiMapManager(true)}
+              className="px-1.5 py-1 rounded border border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-200 text-[10px] font-mono font-bold"
+              title="Open MIDI Mapping Manager (.nmmidi.json)"
+            >
+              Map
+            </button>
+            <button
+              type="button"
+              onClick={() => setFocusMode((f) => !f)}
+              onMouseEnter={() => uiHintService.setHint({
+                title: 'Zen Focus Mode',
+                description: 'Hides secondary navigation chrome to maximize vertical workspace for Arrange, Piano Roll, or Instruments.',
+              })}
+              onMouseLeave={() => uiHintService.clearHint()}
+              className={`px-1.5 py-1 rounded border text-[10px] font-mono font-bold transition ${
+                focusMode
+                  ? 'bg-cyan-500/25 border-cyan-400 text-cyan-200'
+                  : 'bg-slate-900/80 border-slate-700 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-200'
+              }`}
+              title="Toggle Zen Focus Mode (maximize workspace)"
+            >
+              🎯
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowDetachedTransport((v) => !v)}
+              className={`px-1.5 py-1 rounded border text-[10px] font-mono font-bold transition ${
+                showDetachedTransport
+                  ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                  : 'bg-slate-900/80 border-slate-700 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-200'
+              }`}
+              title="Detach Transport Panel to Floating / 2nd Monitor Window"
+            >
+              🗗
+            </button>
           </div>
+          <MidiMappingManagerModal
+            isOpen={showMidiMapManager}
+            onClose={() => setShowMidiMapManager(false)}
+          />
+          <DetachableTransportBar
+            isOpen={showDetachedTransport}
+            onClose={() => setShowDetachedTransport(false)}
+            isPlaying={isPlaying}
+            tempo={composerState.tempo}
+            onTempoChange={(nextBpm) => {
+              setComposerState((prev) => ({ ...prev, tempo: nextBpm }));
+              midiEngine.setTempo(nextBpm);
+            }}
+            onLog={addLog}
+          />
 
           {/* Right Zone: Quick Generators, Project I/O & Window Management */}
           <div className="flex items-center space-x-1.5 relative">
@@ -2031,7 +2254,8 @@ function InteractiveComposerDemo() {
         </div>
       </header>
 
-      {/* Categorized 4-Pillar Workflow Navigation Bar (Clean Flex-Wrap, Zero Overlap) */}
+      {/* Categorized 4-Pillar Workflow Navigation Bar (Hidden in Zen Focus Mode) */}
+      {!focusMode && (
       <nav className="nm-nav bg-[#0c0d16]/95 border-b border-white/10 px-3 py-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 flex-shrink-0 shadow-[0_6px_20px_rgba(0,0,0,0.7)]">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
           {workflowPillars.map((pillar, pillarIdx) => (
@@ -2047,9 +2271,16 @@ function InteractiveComposerDemo() {
                   <button
                     key={tab.id}
                     onClick={() => setMainView(tab.id)}
+                    onMouseEnter={() => uiHintService.setHint({
+                      title: tab.label,
+                      description: tab.title,
+                    })}
+                    onMouseLeave={() => uiHintService.clearHint()}
                     title={tab.title}
                     className={`px-2.5 py-1 rounded-md text-[11px] font-bold font-mono tracking-tight whitespace-nowrap transition-all ${
-                      mainView === tab.id ? tab.activeClass : tab.hoverClass
+                      (tab.id === 'arrange' ? openFloatingPanels.length === 0 : openFloatingPanels.includes(tab.id))
+                        ? tab.activeClass
+                        : tab.hoverClass
                     }`}
                   >
                     {tab.label}
@@ -2068,25 +2299,22 @@ function InteractiveComposerDemo() {
             </span>
           )}
 
-          {/* Bottom Split Dock Quick Selector */}
-          <div className="flex items-center space-x-1 smokey-well px-1.5 py-0.5 rounded-lg border border-white/10">
-            <PanelBottom className="w-3.5 h-3.5 text-purple-400 mr-0.5" />
-            <span className="text-[9px] font-mono uppercase text-gray-400 font-bold mr-0.5">Split:</span>
-            {splitDockOptions.map((opt) => (
+          {/* Floating Windows Quick Controls */}
+          {openFloatingPanels.length > 0 && (
+            <div className="flex items-center space-x-1.5 smokey-well px-2 py-0.5 rounded-lg border border-cyan-500/35">
+              <span className="text-[10px] font-mono font-bold text-cyan-300">
+                🪟 {openFloatingPanels.length} Open
+              </span>
               <button
-                key={opt.id}
-                onClick={() => setBottomDockView(opt.id)}
-                className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold whitespace-nowrap transition-all ${
-                  bottomDockView === opt.id
-                    ? 'bg-purple-600 text-white shadow-sm'
-                    : 'text-gray-400 hover:text-cyan-300'
-                }`}
-                title={`Bottom Split Dock: ${opt.label}`}
+                type="button"
+                onClick={() => setOpenFloatingPanels([])}
+                className="px-1.5 py-0.5 rounded bg-rose-950/80 hover:bg-rose-800 text-rose-200 border border-rose-500/40 text-[10px] font-mono font-bold"
+                title="Close all open floating windows"
               >
-                {opt.shortLabel}
+                ✕ Close All
               </button>
-            ))}
-          </div>
+            </div>
+          )}
 
           {/* Add Audio Track Quick Button */}
           <button
@@ -2157,6 +2385,7 @@ function InteractiveComposerDemo() {
           })()}
         </div>
       </nav>
+      )}
 
         {/* Flexible Full-Width Studio Workspace */}
         <div className="flex-1 flex gap-2 px-2 py-2 min-h-0 overflow-hidden">
@@ -2330,242 +2559,8 @@ function InteractiveComposerDemo() {
               )}
 
               {/* Main Active Panel Viewport (Modular / Mixer / Reaper / Synth / Arrange) */}
-              <div className={`flex-1 min-h-0 ${
-                mainView === 'arrange' || mainView === 'modular'
-                  ? 'flex flex-col overflow-hidden' 
-                  : 'overflow-y-auto overflow-x-auto custom-scrollbar pr-1'
-              }`}>
+              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
                 <Suspense fallback={null}>
-                {mainView === 'settings' ? (
-                  <SettingsPanel
-                    onLog={(msg, type) =>
-                      addLog(msg, type === 'error' ? 'error' : type === 'success' ? 'success' : 'info')
-                    }
-                    onClose={() => setMainView(lastNonSettingsViewRef.current)}
-                  />
-                ) : mainView === 'modular' ? (
-                  <ModularPatchbayView
-                    isPlaying={isPlaying}
-                    bpm={composerState.tempo}
-                    onSelectMainTab={(tab) => setMainView(tab)}
-                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : 'info')}
-                  />
-                ) : mainView === 'mixer' ? (
-                  <DnbMixer
-                    tracks={midiTracks}
-                    onTrackUpdate={handleTrackUpdate}
-                    isPlaying={isPlaying}
-                    onOpenSynthEditor={(_track, trackIdx) => {
-                      setActiveMidiEditorTrack(trackIdx);
-                      setMainView('synth');
-                    }}
-                  />
-                ) : mainView === 'reaper' ? (
-                  <ReaperSyncPanel
-                    midiEngine={midiEngine}
-                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : 'info')}
-                  />
-                ) : mainView === 'synth' ? (
-                  <SoundDesignPanel
-                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : 'info')}
-                    activeTrackId={midiTracks[activeMidiEditorTrack]?.id}
-                    activeTrackAutomation={midiTracks[activeMidiEditorTrack]?.automation || []}
-                    isPlaying={isPlaying}
-                  />
-                ) : mainView === 'matrix' ? (
-                  <ModulationMatrixTab
-                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : 'info')}
-                  />
-                ) : mainView === 'sampler' ? (
-                  <SamplerStudio
-                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : 'info')}
-                  />
-                ) : mainView === 'library' ? (
-                  <LibraryBrowser
-                    onLoadMidiPattern={(channel, notes) => {
-                      const trackIdx = midiTracks.findIndex(t => t.channel === channel);
-                      if (trackIdx !== -1) {
-                        const track = midiTracks[trackIdx];
-                        const mappedNotes: MidiNote[] = notes.map((n, idx) => ({
-                          id: `lib-${Date.now()}-${idx}`,
-                          note: n.note,
-                          velocity: n.velocity > 1 ? Math.round(n.velocity) : Math.max(1, Math.min(127, Math.round(n.velocity * 127))),
-                          start: n.start,
-                          duration: n.duration,
-                          track: trackIdx,
-                          channel: track.channel
-                        }));
-                        handleTrackUpdate(trackIdx, { notes: mappedNotes });
-                        setProjectClips(prev => {
-                          const withoutTrack = prev.filter(c => c.trackId !== track.id && c.channel !== track.channel);
-                          return [...withoutTrack, ...buildClipsFromTracks([{ ...track, notes: mappedNotes }])];
-                        });
-                      }
-                    }}
-                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : 'info')}
-                  />
-                ) : mainView === 'trainer' ? (
-                  <MidiChordTrainerView
-                    tracks={midiTracks}
-                    activeTrackId={midiTracks[activeMidiEditorTrack]?.id}
-                    bpm={composerState.tempo}
-                    midiEngine={midiEngine}
-                    onCommitNotesToTrack={(trackId, committedNotes, mode) => {
-                      const idx = midiTracks.findIndex((t) => t.id === trackId);
-                      if (idx >= 0) {
-                        const existing = midiTracks[idx].notes || [];
-                        const merged = mode === 'replace' ? committedNotes : [...existing, ...committedNotes];
-                        handleTrackUpdate(idx, { notes: merged });
-                      }
-                    }}
-                    onLog={(msg) => addLog(msg, 'info')}
-                  />
-                ) : mainView === 'tracker' ? (
-                  <TrackerMatrixView
-                    tracks={midiTracks}
-                    currentTime={0}
-                    isPlaying={isPlaying}
-                    bpm={composerState.tempo}
-                    onUpdateTracksFromTracker={(updated) => {
-                      setMidiTracks([...updated]);
-                      // Also push to C++ native sequence store
-                      try {
-                        const payload = updated.map((t, idx) => ({
-                          channel: t.channel || (idx + 1),
-                          notes: (t.notes || []).map(n => ({
-                            pitch: n.note,
-                            velocity: n.velocity ?? 0.8,
-                            startStep: (n.start || 0) * 4,
-                            lengthSteps: Math.max(1, (n.duration || 1) * 4)
-                          }))
-                        }));
-                        void JuceBridge.getInstance().syncArrangeGridToNative(payload);
-                      } catch (_) {}
-                    }}
-                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : 'info')}
-                  />
-                ) : mainView === 'ai-assist' ? (
-                  <AiComposerAssistant
-                    rootKey={composerState.key}
-                    bpm={composerState.tempo}
-                    onInjectIdea={(idea) => {
-                      // Inject Kick (Ch 10), Reese (Ch 2), and Pads (Ch 3)
-                      const kickIdx = midiTracks.findIndex(t => t.channel === 10);
-                      const reeseIdx = midiTracks.findIndex(t => t.channel === 2);
-                      const padIdx = midiTracks.findIndex(t => t.channel === 3);
-
-                      const updatedTracks = [...midiTracks];
-
-                      if (kickIdx !== -1) {
-                        const trk = updatedTracks[kickIdx];
-                        trk.notes.forEach(n => midiEngine.removeNote(trk.id, n.id));
-                        idea.drumNotes.forEach((n, i) => {
-                          midiEngine.addNote(trk.id, { ...n, id: `ai-kick-${Date.now()}-${i}`, track: kickIdx, channel: trk.channel });
-                        });
-                        updatedTracks[kickIdx] = { ...trk, notes: [...idea.drumNotes] };
-                      }
-
-                      if (reeseIdx !== -1) {
-                        const trk = updatedTracks[reeseIdx];
-                        trk.notes.forEach(n => midiEngine.removeNote(trk.id, n.id));
-                        idea.bassNotes.forEach((n, i) => {
-                          midiEngine.addNote(trk.id, { ...n, id: `ai-bass-${Date.now()}-${i}`, track: reeseIdx, channel: trk.channel });
-                        });
-                        updatedTracks[reeseIdx] = { ...trk, notes: [...idea.bassNotes] };
-                      }
-
-                      if (padIdx !== -1) {
-                        const trk = updatedTracks[padIdx];
-                        trk.notes.forEach(n => midiEngine.removeNote(trk.id, n.id));
-                        idea.chordNotes.forEach((n, i) => {
-                          midiEngine.addNote(trk.id, { ...n, id: `ai-pad-${Date.now()}-${i}`, track: padIdx, channel: trk.channel });
-                        });
-                        updatedTracks[padIdx] = { ...trk, notes: [...idea.chordNotes] };
-                      }
-
-                      setMidiTracks(updatedTracks);
-                      setProjectClips(buildClipsFromTracks(updatedTracks));
-
-                      // Sync to C++ JUCE native store
-                      try {
-                        const payload = updatedTracks.map((t, idx) => ({
-                          channel: t.channel || (idx + 1),
-                          notes: (t.notes || []).map(n => ({
-                            pitch: n.note,
-                            velocity: n.velocity ?? 0.8,
-                            startStep: (n.start || 0) * 4,
-                            lengthSteps: Math.max(1, (n.duration || 1) * 4)
-                          }))
-                        }));
-                        void JuceBridge.getInstance().syncArrangeGridToNative(payload);
-                      } catch (_) {}
-                    }}
-                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : 'info')}
-                  />
-                ) : mainView === 'magenta' ? (
-                  <MagentaAiPanel
-                    bpm={composerState.tempo}
-                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : type === 'success' ? 'success' : 'info')}
-                    onNotesCommitted={() => {
-                      const refreshed = midiEngine.getTracks().map(t => ({ ...t, notes: [...t.notes] }));
-                      setMidiTracks(refreshed);
-                      setProjectClips(buildClipsFromTracks(refreshed));
-                      try {
-                        const payload = refreshed.map((t, idx) => ({
-                          channel: t.channel || (idx + 1),
-                          notes: (t.notes || []).map(n => ({
-                            pitch: n.note,
-                            velocity: n.velocity ?? 0.8,
-                            startStep: (n.start || 0) * 4,
-                            lengthSteps: Math.max(1, (n.duration || 1) * 4)
-                          }))
-                        }));
-                        void JuceBridge.getInstance().syncArrangeGridToNative(payload);
-                      } catch (_) {}
-                    }}
-                    onOpenArrange={() => setMainView('arrange')}
-                  />
-                ) : mainView === 'tracktion' ? (
-                  <TracktionEngineDeck
-                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : type === 'success' ? 'success' : 'info')}
-                  />
-                ) : mainView === 'workspace' ? (
-                  <TelemetryWorkspaceView onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : 'info')} />
-                ) : mainView === 'automation' ? (
-                  <AutomationEditorPanel
-                    tracks={midiTracks}
-                    activeTrackIndex={activeMidiEditorTrack}
-                    clips={projectClips}
-                    selectedClipId={activeMidiEditorClipId}
-                    onSelectClip={setActiveMidiEditorClipId}
-                    onSelectTrack={setActiveMidiEditorTrack}
-                    onTrackUpdate={handleTrackUpdate}
-                    onClipsChange={handleClipsChange}
-                    currentBeat={0}
-                    automationFollow={automationFollow}
-                    onToggleAutomationFollow={() => setAutomationFollow(v => !v)}
-                    onOpenAddMidiModal={(tIdx) => setAddMidiModalTrackIdx(tIdx)}
-                  />
-                ) : mainView === 'harmony' ? (
-                  <HarmonicProgressionCanvas
-                    tracks={midiTracks}
-                    bpm={composerState.tempo}
-                    currentTime={0}
-                    onApplyProgressionToTracks={handleApplyHarmonicProgression}
-                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : 'info')}
-                  />
-                ) : mainView === 'midi-editor' ? (
-                  <MidiEditorView
-                    tracks={midiTracks}
-                    activeTrackIndex={activeMidiEditorTrack}
-                    bpm={composerState.tempo}
-                    currentTime={0}
-                    onTrackUpdate={handleTrackUpdate}
-                    harmonicContainers={projectHarmonicContainers}
-                    onUpdateHarmonicContainers={(updated) => setProjectHarmonicContainers(updated)}
-                    onTempoChange={composerActions.setTempo}
-                  />
-                ) : (
                   <MidiArrangeView2 
                     tracks={midiTracks}
                     clips={projectClips}
@@ -2583,8 +2578,8 @@ function InteractiveComposerDemo() {
                     onOpenMidiEditor={(trackIdx, clipId) => {
                       setActiveMidiEditorTrack(trackIdx);
                       setActiveMidiEditorClipId(clipId || null);
-                      setMainView('midi-editor');
-                      addLog(`🎹 Switched to MIDI Editor for ${midiTracks[trackIdx]?.name || `Track ${trackIdx + 1}`}${clipId ? ` (${clipId})` : ''}`, 'info');
+                      openFloatingPanel('midi-editor');
+                      addLog(`🎹 Opened Floating MIDI Editor for ${midiTracks[trackIdx]?.name || `Track ${trackIdx + 1}`}${clipId ? ` (${clipId})` : ''}`, 'info');
                     }}
                     onGenerateFullStems={handleGeneratePattern}
                     onGenerateSong={handleGenerateSong}
@@ -2600,119 +2595,8 @@ function InteractiveComposerDemo() {
                       addLog(`✨ Quick generated DNB pattern for ${track.name}`, 'success');
                     }}
                   />
-                )}
                 </Suspense>
               </div>
-
-              {/* NeuroMod Split Dock */}
-              {bottomDockView !== 'none' && bottomDockView !== mainView && (
-                <div className="h-[40%] min-h-[240px] flex-shrink-0 border-t-2 border-purple-500/40 smokey-panel mt-2 rounded-b-lg flex flex-col overflow-hidden">
-                  <div className="flex items-center justify-between px-3 py-1 bg-[#11131e]/95 border-b border-white/10 flex-shrink-0">
-                    <div className="flex items-center space-x-2">
-                      <span className="text-[11px] font-mono font-extrabold text-purple-300 uppercase tracking-wider">
-                        ⬒ Split Dock
-                      </span>
-                      <div className="flex items-center space-x-1 smokey-well p-0.5 rounded border border-white/10">
-                        {splitDockOptions.filter(opt => opt.id !== 'none').map((opt) => (
-                          <button
-                            key={opt.id}
-                            onClick={() => setBottomDockView(opt.id)}
-                            className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold transition-all ${
-                              bottomDockView === opt.id
-                                ? 'bg-purple-600 text-white'
-                                : 'text-gray-400 hover:text-cyan-300'
-                            }`}
-                          >
-                            {opt.shortLabel}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center space-x-1.5">
-                      <button
-                        onClick={() => {
-                          if (bottomDockView === 'groove-rack') {
-                            setShowGrooveRack(true);
-                          } else {
-                            setMainView(bottomDockView);
-                          }
-                          setBottomDockView('none');
-                        }}
-                        className="px-2 py-0.5 rounded bg-cyan-950/70 hover:bg-cyan-900 text-cyan-300 border border-cyan-700/40 text-[10px] font-mono font-bold flex items-center space-x-1 transition-all"
-                        title="Promote Split Dock view to full Main Canvas"
-                      >
-                        <ArrowUpRight className="w-3 h-3" />
-                        <span>Promote to Main</span>
-                      </button>
-                      <button
-                        onClick={() => setBottomDockView('none')}
-                        className="px-2 py-0.5 rounded bg-[#151724] hover:bg-red-950 text-gray-400 hover:text-red-300 border border-white/10 text-[10px] font-mono font-bold flex items-center space-x-1 transition-all"
-                        title="Close Bottom Split Dock"
-                      >
-                        <X className="w-3 h-3" />
-                        <span>Close</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="flex-1 min-h-0 overflow-y-auto overflow-x-auto custom-scrollbar p-2">
-                    <Suspense fallback={null}>
-                    {bottomDockView === 'midi-editor' ? (
-                      <MidiEditorView
-                        tracks={midiTracks}
-                        activeTrackIndex={activeMidiEditorTrack}
-                        bpm={composerState.tempo}
-                        currentTime={0}
-                        onTrackUpdate={handleTrackUpdate}
-                        harmonicContainers={projectHarmonicContainers}
-                        onUpdateHarmonicContainers={(updated) => setProjectHarmonicContainers(updated)}
-                        onTempoChange={composerActions.setTempo}
-                        onClose={() => setBottomDockView('none')}
-                      />
-                    ) : bottomDockView === 'automation' ? (
-                      <AutomationEditorPanel
-                        tracks={midiTracks}
-                        activeTrackIndex={activeMidiEditorTrack}
-                        clips={projectClips}
-                        selectedClipId={activeMidiEditorClipId}
-                        onSelectClip={setActiveMidiEditorClipId}
-                        onSelectTrack={setActiveMidiEditorTrack}
-                        onTrackUpdate={handleTrackUpdate}
-                        onClipsChange={handleClipsChange}
-                        currentBeat={0}
-                        automationFollow={automationFollow}
-                        onToggleAutomationFollow={() => setAutomationFollow(v => !v)}
-                        onOpenAddMidiModal={(tIdx) => setAddMidiModalTrackIdx(tIdx)}
-                        compact
-                      />
-                    ) : bottomDockView === 'mixer' ? (
-                      <DnbMixer
-                        tracks={midiTracks}
-                        onTrackUpdate={handleTrackUpdate}
-                        onOpenSynthEditor={(_track, trackIdx) => {
-                          setActiveMidiEditorTrack(trackIdx);
-                          setMainView('synth');
-                        }}
-                      />
-                    ) : bottomDockView === 'groove-rack' ? (
-                      <FuturisticDnbPanel
-                        midiEngine={midiEngine}
-                        onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : 'info')}
-                      />
-                    ) : (
-                      <HarmonicProgressionCanvas
-                        tracks={midiTracks}
-                        bpm={composerState.tempo}
-                        currentTime={0}
-                        onApplyProgressionToTracks={handleApplyHarmonicProgression}
-                        onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : 'info')}
-                      />
-                    )}
-                    </Suspense>
-                  </div>
-                </div>
-              )}
             </div>
           </div>
 
@@ -3210,109 +3094,316 @@ function InteractiveComposerDemo() {
         </FocusRegionPane>
       )}
 
-      {/* Persistent Resizable Split-Pane Bottom Dock Drawer (Alt+1..Alt+4) */}
-      {bottomDockTab !== 'none' && (
-        <div
-          style={{ height: `${bottomDockHeight}px` }}
-          className="fixed bottom-8 left-0 right-0 z-[460] bg-[#0b0d14] border-t border-white/10 shadow-[0_-16px_48px_rgba(0,0,0,0.85)] flex flex-col"
-        >
-          {/* Drag-to-resize top handle (double-click toggles optimal vs expanded height) */}
-          <div
-            onMouseDown={(e) => {
-              e.preventDefault();
-              dockResizeRef.current = { startY: e.clientY, startH: bottomDockHeight };
-            }}
-            onDoubleClick={() => setBottomDockHeight((h) => (h >= 500 ? 340 : 540))}
-            className="h-1.5 w-full cursor-ns-resize bg-white/5 hover:bg-cyan-400/40 transition-colors flex items-center justify-center"
-            title="Drag vertically to resize Bottom Dock (Double-click to toggle optimal/expanded height)"
+      {/* FLOAT-WIN-003: Pure Floating Workspace Windows (Zero In-Frame Docks / Zero View Swapping) */}
+      {openFloatingPanels.map((panelId) => {
+        const meta: Record<string, { title: string; icon: string; w: number; h: number }> = {
+          'midi-editor': { title: `MIDI Piano Roll — ${midiTracks[activeMidiEditorTrack]?.name || 'Track'}`, icon: '🎹', w: 1080, h: 660 },
+          mixer: { title: '8-Track Console & AUX Matrix', icon: '🎛️', w: 1120, h: 640 },
+          synth: { title: 'Unified Native Instrument Rack', icon: '🔊', w: 980, h: 660 },
+          matrix: { title: 'Living Modulation Matrix & Chaos Bank', icon: '🕸️', w: 960, h: 640 },
+          tracktion: { title: 'Tracktion Engine v3 Studio Deck', icon: '⚡', w: 1060, h: 660 },
+          workspace: { title: 'Mastering & Living Modulation Telemetry', icon: '📈', w: 1100, h: 680 },
+          sampler: { title: 'BreakSlicer Pro & Sampler Studio', icon: '🥁', w: 980, h: 640 },
+          library: { title: 'Sample & Pattern Library Browser', icon: '📚', w: 860, h: 600 },
+          trainer: { title: 'MIDI Chord Trainer & Scale Lock', icon: '🎹', w: 980, h: 640 },
+          automation: { title: 'Automation Lane Editor', icon: '📈', w: 1020, h: 620 },
+          harmony: { title: 'Harmonic Progression Canvas', icon: '🎼', w: 980, h: 620 },
+          tracker: { title: 'Tracker Matrix Sequencer', icon: '📋', w: 980, h: 640 },
+          modular: { title: 'Eagle-Eye Modular Patchbay', icon: '🕸️', w: 1100, h: 680 },
+          'ai-assist': { title: 'AI Composer Assistant', icon: '🤖', w: 920, h: 620 },
+          magenta: { title: 'Magenta AI Groove Lab', icon: '🎵', w: 920, h: 620 },
+          reaper: { title: 'Reaper DAW Sync', icon: '🔄', w: 860, h: 580 },
+          looper: { title: '8-Slot Live Looper & Retro-Grab', icon: '🔁', w: 940, h: 540 },
+          audio: { title: 'Audio Clip & Waveform Editor', icon: '🌊', w: 980, h: 560 },
+          settings: { title: 'NeuroMod Studio Settings', icon: '⚙️', w: 820, h: 600 },
+        };
+        const cfg = meta[panelId] || { title: panelId, icon: '🪟', w: 940, h: 620 };
+        return (
+          <DetachableModalFrame
+            key={panelId}
+            id={`workspace-${panelId}`}
+            title={cfg.title}
+            icon={cfg.icon}
+            isOpen={true}
+            onClose={() => closeFloatingPanel(panelId)}
+            defaultWidth={cfg.w}
+            defaultHeight={cfg.h}
           >
-            <div className="w-10 h-0.5 rounded-full bg-white/25" />
-          </div>
-          <div className="px-3 py-1.5 bg-[#121622] border-b border-white/10 flex items-center justify-between text-[10px] font-mono">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-gray-400 uppercase font-bold mr-1">Bottom Dock:</span>
-              {([
-                { id: 'piano', label: '🎹 Piano Roll (Alt+1)' },
-                { id: 'mixer', label: '🎚️ Mixer (Alt+2)' },
-                { id: 'tracktion', label: '⚡ Tracktion Deck (Alt+3)' },
-                { id: 'looper', label: '🔁 Live Looper (Alt+4)' },
-                { id: 'audio', label: '🌊 Audio Editor (Alt+5)' },
-              ] as const).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setBottomDockTab(tab.id)}
-                  className={`px-2 py-0.5 rounded border font-bold transition ${
-                    bottomDockTab === tab.id
-                      ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
-                      : 'bg-black/30 border-white/10 text-gray-400 hover:text-white'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
+            <div className="h-full w-full overflow-auto p-2 bg-[#09080f]">
+              <Suspense fallback={<div className="p-6 text-xs font-mono text-cyan-300">Loading {cfg.title}...</div>}>
+                {panelId === 'settings' && (
+                  <SettingsPanel
+                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : type === 'success' ? 'success' : 'info')}
+                    onClose={() => closeFloatingPanel('settings')}
+                  />
+                )}
+                {panelId === 'modular' && (
+                  <ModularPatchbayView
+                    isPlaying={isPlaying}
+                    bpm={composerState.tempo}
+                    onSelectMainTab={(tab) => setMainView(tab)}
+                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : 'info')}
+                  />
+                )}
+                {panelId === 'mixer' && (
+                  <DnbMixer
+                    tracks={midiTracks}
+                    onTrackUpdate={handleTrackUpdate}
+                    isPlaying={isPlaying}
+                    onOpenSynthEditor={(_track, trackIdx) => {
+                      setActiveMidiEditorTrack(trackIdx);
+                      openFloatingPanel('synth');
+                    }}
+                  />
+                )}
+                {panelId === 'reaper' && (
+                  <ReaperSyncPanel
+                    midiEngine={midiEngine}
+                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : 'info')}
+                  />
+                )}
+                {panelId === 'synth' && (
+                  <SoundDesignPanel
+                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : 'info')}
+                    activeTrackId={midiTracks[activeMidiEditorTrack]?.id}
+                    activeTrackAutomation={midiTracks[activeMidiEditorTrack]?.automation || []}
+                    isPlaying={isPlaying}
+                  />
+                )}
+                {panelId === 'matrix' && (
+                  <ModulationMatrixTab
+                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : 'info')}
+                  />
+                )}
+                {panelId === 'sampler' && (
+                  <SamplerStudio
+                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : 'info')}
+                  />
+                )}
+                {panelId === 'library' && (
+                  <LibraryBrowser
+                    onLoadMidiPattern={(channel, notes) => {
+                      const trackIdx = midiTracks.findIndex(t => t.channel === channel);
+                      if (trackIdx !== -1) {
+                        const track = midiTracks[trackIdx];
+                        const mappedNotes: MidiNote[] = notes.map((n, idx) => ({
+                          id: `lib-${Date.now()}-${idx}`,
+                          note: n.note,
+                          velocity: n.velocity > 1 ? Math.round(n.velocity) : Math.max(1, Math.min(127, Math.round(n.velocity * 127))),
+                          start: n.start,
+                          duration: n.duration,
+                          track: trackIdx,
+                          channel: track.channel
+                        }));
+                        handleTrackUpdate(trackIdx, { notes: mappedNotes });
+                        setProjectClips(prev => {
+                          const withoutTrack = prev.filter(c => c.trackId !== track.id && c.channel !== track.channel);
+                          return [...withoutTrack, ...buildClipsFromTracks([{ ...track, notes: mappedNotes }])];
+                        });
+                      }
+                    }}
+                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : 'info')}
+                  />
+                )}
+                {panelId === 'trainer' && (
+                  <MidiChordTrainerView
+                    tracks={midiTracks}
+                    activeTrackId={midiTracks[activeMidiEditorTrack]?.id}
+                    bpm={composerState.tempo}
+                    midiEngine={midiEngine}
+                    onCommitNotesToTrack={(trackId, committedNotes, mode) => {
+                      const idx = midiTracks.findIndex((t) => t.id === trackId);
+                      if (idx >= 0) {
+                        const existing = midiTracks[idx].notes || [];
+                        const merged = mode === 'replace' ? committedNotes : [...existing, ...committedNotes];
+                        handleTrackUpdate(idx, { notes: merged });
+                      }
+                    }}
+                    onLog={(msg) => addLog(msg, 'info')}
+                  />
+                )}
+                {panelId === 'tracker' && (
+                  <TrackerMatrixView
+                    tracks={midiTracks}
+                    currentTime={0}
+                    isPlaying={isPlaying}
+                    bpm={composerState.tempo}
+                    onUpdateTracksFromTracker={(updated) => {
+                      setMidiTracks([...updated]);
+                      try {
+                        const payload = updated.map((t, idx) => ({
+                          channel: t.channel || (idx + 1),
+                          notes: (t.notes || []).map(n => ({
+                            pitch: n.note,
+                            velocity: n.velocity ?? 0.8,
+                            startStep: (n.start || 0) * 4,
+                            lengthSteps: Math.max(1, (n.duration || 1) * 4)
+                          }))
+                        }));
+                        void JuceBridge.getInstance().syncArrangeGridToNative(payload);
+                      } catch (_) {}
+                    }}
+                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : 'info')}
+                  />
+                )}
+                {panelId === 'ai-assist' && (
+                  <AiComposerAssistant
+                    rootKey={composerState.key}
+                    bpm={composerState.tempo}
+                    onInjectIdea={(idea) => {
+                      const kickIdx = midiTracks.findIndex(t => t.channel === 10);
+                      const reeseIdx = midiTracks.findIndex(t => t.channel === 2);
+                      const padIdx = midiTracks.findIndex(t => t.channel === 3);
+                      const updatedTracks = [...midiTracks];
+                      if (kickIdx !== -1) {
+                        const trk = updatedTracks[kickIdx];
+                        trk.notes.forEach(n => midiEngine.removeNote(trk.id, n.id));
+                        idea.drumNotes.forEach((n, i) => midiEngine.addNote(trk.id, { ...n, id: `ai-kick-${Date.now()}-${i}`, track: kickIdx, channel: trk.channel }));
+                        updatedTracks[kickIdx] = { ...trk, notes: [...idea.drumNotes] };
+                      }
+                      if (reeseIdx !== -1) {
+                        const trk = updatedTracks[reeseIdx];
+                        trk.notes.forEach(n => midiEngine.removeNote(trk.id, n.id));
+                        idea.bassNotes.forEach((n, i) => midiEngine.addNote(trk.id, { ...n, id: `ai-bass-${Date.now()}-${i}`, track: reeseIdx, channel: trk.channel }));
+                        updatedTracks[reeseIdx] = { ...trk, notes: [...idea.bassNotes] };
+                      }
+                      if (padIdx !== -1) {
+                        const trk = updatedTracks[padIdx];
+                        trk.notes.forEach(n => midiEngine.removeNote(trk.id, n.id));
+                        idea.chordNotes.forEach((n, i) => midiEngine.addNote(trk.id, { ...n, id: `ai-pad-${Date.now()}-${i}`, track: padIdx, channel: trk.channel }));
+                        updatedTracks[padIdx] = { ...trk, notes: [...idea.chordNotes] };
+                      }
+                      setMidiTracks(updatedTracks);
+                      setProjectClips(buildClipsFromTracks(updatedTracks));
+                      try {
+                        const payload = updatedTracks.map((t, idx) => ({
+                          channel: t.channel || (idx + 1),
+                          notes: (t.notes || []).map(n => ({
+                            pitch: n.note,
+                            velocity: n.velocity ?? 0.8,
+                            startStep: (n.start || 0) * 4,
+                            lengthSteps: Math.max(1, (n.duration || 1) * 4)
+                          }))
+                        }));
+                        void JuceBridge.getInstance().syncArrangeGridToNative(payload);
+                      } catch (_) {}
+                    }}
+                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : 'info')}
+                  />
+                )}
+                {panelId === 'magenta' && (
+                  <MagentaAiPanel
+                    bpm={composerState.tempo}
+                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : type === 'success' ? 'success' : 'info')}
+                    onNotesCommitted={() => {
+                      const refreshed = midiEngine.getTracks().map(t => ({ ...t, notes: [...t.notes] }));
+                      setMidiTracks(refreshed);
+                      setProjectClips(buildClipsFromTracks(refreshed));
+                      try {
+                        const payload = refreshed.map((t, idx) => ({
+                          channel: t.channel || (idx + 1),
+                          notes: (t.notes || []).map(n => ({
+                            pitch: n.note,
+                            velocity: n.velocity ?? 0.8,
+                            startStep: (n.start || 0) * 4,
+                            lengthSteps: Math.max(1, (n.duration || 1) * 4)
+                          }))
+                        }));
+                        void JuceBridge.getInstance().syncArrangeGridToNative(payload);
+                      } catch (_) {}
+                    }}
+                    onOpenArrange={() => closeFloatingPanel('magenta')}
+                  />
+                )}
+                {panelId === 'tracktion' && (
+                  <TracktionEngineDeck
+                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : type === 'success' ? 'success' : 'info')}
+                  />
+                )}
+                {panelId === 'workspace' && (
+                  <TelemetryWorkspaceView onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : 'info')} />
+                )}
+                {panelId === 'automation' && (
+                  <AutomationEditorPanel
+                    tracks={midiTracks}
+                    activeTrackIndex={activeMidiEditorTrack}
+                    clips={projectClips}
+                    selectedClipId={activeMidiEditorClipId}
+                    onSelectClip={setActiveMidiEditorClipId}
+                    onSelectTrack={setActiveMidiEditorTrack}
+                    onTrackUpdate={handleTrackUpdate}
+                    onClipsChange={handleClipsChange}
+                    currentBeat={0}
+                    automationFollow={automationFollow}
+                    onToggleAutomationFollow={() => setAutomationFollow(v => !v)}
+                    onOpenAddMidiModal={(tIdx) => setAddMidiModalTrackIdx(tIdx)}
+                  />
+                )}
+                {panelId === 'harmony' && (
+                  <HarmonicProgressionCanvas
+                    tracks={midiTracks}
+                    bpm={composerState.tempo}
+                    currentTime={0}
+                    onApplyProgressionToTracks={handleApplyHarmonicProgression}
+                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : 'info')}
+                  />
+                )}
+                {panelId === 'midi-editor' && (
+                  <MidiEditorView
+                    tracks={midiTracks}
+                    activeTrackIndex={activeMidiEditorTrack}
+                    bpm={composerState.tempo}
+                    currentTime={0}
+                    onTrackUpdate={handleTrackUpdate}
+                    harmonicContainers={projectHarmonicContainers}
+                    onUpdateHarmonicContainers={(updated) => setProjectHarmonicContainers(updated)}
+                    onTempoChange={composerActions.setTempo}
+                  />
+                )}
+                {panelId === 'looper' && (
+                  <LiveLooperPanel
+                    onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : type === 'success' ? 'success' : 'info')}
+                  />
+                )}
+                {panelId === 'audio' && (
+                  <WaveformEditorPanel bpm={composerState.tempo} />
+                )}
+              </Suspense>
             </div>
-            <button
-              type="button"
-              onClick={() => setBottomDockTab('none')}
-              className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 text-gray-300"
-            >
-              ✕ Close Dock
-            </button>
-          </div>
-          <div className="flex-1 min-h-0 overflow-auto p-2">
-            <Suspense fallback={<div className="p-4 text-xs text-gray-400 font-mono">Loading dock panel...</div>}>
-              {bottomDockTab === 'piano' && (
-                <MidiEditorView
-                  tracks={midiTracks}
-                  activeTrackIndex={activeMidiEditorTrack}
-                  bpm={composerState.tempo}
-                  currentTime={0}
-                  onTrackUpdate={handleTrackUpdate}
-                  harmonicContainers={projectHarmonicContainers}
-                  onUpdateHarmonicContainers={(updated) => setProjectHarmonicContainers(updated)}
-                  onTempoChange={composerActions.setTempo}
-                />
-              )}
-              {bottomDockTab === 'mixer' && (
-                <DnbMixer
-                  tracks={midiTracks}
-                  onTrackUpdate={handleTrackUpdate}
-                  isPlaying={isPlaying}
-                />
-              )}
-              {bottomDockTab === 'audio' && (
-                <WaveformEditorPanel bpm={composerState.tempo} />
-              )}
-              {bottomDockTab === 'tracktion' && (
-                <TracktionEngineDeck
-                  onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : type === 'success' ? 'success' : 'info')}
-                />
-              )}
-              {bottomDockTab === 'looper' && (
-                <LiveLooperPanel
-                  onLog={(msg, type) => addLog(msg, type === 'error' ? 'error' : type === 'success' ? 'success' : 'info')}
-                />
-              )}
-            </Suspense>
-          </div>
-        </div>
-      )}
+          </DetachableModalFrame>
+        );
+      })}
 
-      {/* Ergonomic Quick-Access Dock Pill (Bottom-Right) */}
+      {/* Ergonomic Quick-Access Floating Window Launcher Pill (Bottom-Right) */}
       <div className="fixed bottom-1.5 right-3 z-[470] flex items-center gap-1 bg-[#121622]/95 border border-white/10 rounded-lg px-2 py-1 shadow-xl font-mono text-[10px]">
-        {/* Always-on Diagnostics Debug Mode Indicator + Quick-Access Pill */}
         <span
           className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 font-bold"
-          title="Diagnostics Debug Mode is active (real-time logging & telemetry enabled)"
+          title="Diagnostics Debug Mode is active (live logging to daw_debug.log)"
         >
           ● DIAG ON
         </span>
         <button
           type="button"
+          onClick={() => {
+            void JuceBridge.getInstance().logDebugMarker('User clicked Tag Bug', {
+              isPlaying,
+              bpm: composerState.tempo,
+              openFloatingPanels,
+              activeMidiEditorTrack,
+              trackCount: midiTracks.length,
+            });
+            toastService.info('🔖 Tagged daw_debug.log with full DSP+UI snapshot — tell Antigravity what went wrong!');
+          }}
+          className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-200 font-bold"
+          title="Stamp a bug marker + full DSP/UI snapshot into daw_debug.log for Antigravity troubleshooting"
+        >
+          🔖 Tag Bug
+        </button>
+        <button
+          type="button"
           onClick={() => setShowModuleHelp(true)}
           className="px-2 py-0.5 rounded bg-white/5 hover:bg-cyan-500/20 border border-white/10 hover:border-cyan-400/40 text-gray-200 font-bold"
-          title="Open Step-by-Step Module Help & Signal-Flow Guide"
+          title="Open Step-by-Step Module Help & Signal-Flow Guide (Floating Window)"
         >
           ? Help
         </button>
@@ -3329,33 +3420,33 @@ function InteractiveComposerDemo() {
         </button>
         <button
           type="button"
-          onClick={() => setShowLeftInspector((v) => !v)}
+          onClick={() => toggleFloatingPanel('audio')}
           className={`px-2 py-0.5 rounded border font-bold ${
-            showLeftInspector ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200' : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
+            openFloatingPanels.includes('audio') ? 'bg-sky-500/25 border-sky-400 text-sky-200' : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
           }`}
-          title="Toggle Left Track Inspector (Alt+I)"
-        >
-          Inspector
-        </button>
-        <button
-          type="button"
-          onClick={() => setBottomDockTab((v) => (v === 'audio' ? 'none' : 'audio'))}
-          className={`px-2 py-0.5 rounded border font-bold ${
-            bottomDockTab === 'audio' ? 'bg-sky-500/25 border-sky-400 text-sky-200' : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
-          }`}
-          title="Toggle Audio Clip & Waveform Editor (Alt+5)"
+          title="Open Audio Clip & Waveform Editor in Floating Window (Alt+5)"
         >
           🌊 Audio Editor
         </button>
         <button
           type="button"
-          onClick={() => setBottomDockTab((v) => (v === 'mixer' ? 'none' : 'mixer'))}
+          onClick={() => toggleFloatingPanel('looper')}
           className={`px-2 py-0.5 rounded border font-bold ${
-            bottomDockTab !== 'none' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200' : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
+            openFloatingPanels.includes('looper') ? 'bg-purple-500/25 border-purple-400 text-purple-200' : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
           }`}
-          title="Toggle Split-Pane Bottom Dock (Alt+1 Piano / Alt+2 Mixer / Alt+3 Tracktion / Alt+4 Looper)"
+          title="Open 8-Slot Live Looper in Floating Window (Alt+4)"
         >
-          Dock
+          🔁 Looper
+        </button>
+        <button
+          type="button"
+          onClick={() => toggleFloatingPanel('mixer')}
+          className={`px-2 py-0.5 rounded border font-bold ${
+            openFloatingPanels.includes('mixer') ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200' : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
+          }`}
+          title="Open 8-Track Mixer in Floating Window (Alt+2)"
+        >
+          🎚️ Mixer
         </button>
       </div>
 
@@ -3431,6 +3522,14 @@ function InteractiveComposerDemo() {
         regionStartBeat={0}
         regionEndBeat={32}
       />
+      <StudioHintBar />
+      <Suspense fallback={null}>
+        <DslCommandConsoleModal
+          isOpen={dslConsoleOpen}
+          onClose={() => setDslConsoleOpen(false)}
+          onLog={addLog}
+        />
+      </Suspense>
     </div>
   );
 }

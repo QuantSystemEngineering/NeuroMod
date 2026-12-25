@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { DetachableModalFrame } from './windows/DetachableModalFrame';
 import { JuceBridge, LoadedVstSlot, VstPluginInfo, VstScanProgress } from '../services/JuceBridge';
 import { setPluginDragData } from '../services/DragDropService';
 import {
@@ -323,18 +324,19 @@ export const VstPluginBrowserModal: React.FC<VstPluginBrowserModalProps> = ({
     : 0;
 
   return (
-    <div
-      className={`fixed inset-0 ${isPinnedOnTop ? 'z-[9600]' : 'z-[230]'} ${
-        isDetachedFloat
-          ? 'pointer-events-none flex items-start justify-end p-6'
-          : 'bg-black/75 backdrop-blur-sm flex items-center justify-center p-4'
-      }`}
-      onClick={isDetachedFloat ? undefined : onClose}
+    <DetachableModalFrame
+      id="vst-plugin-browser"
+      title={`Plugin Browser (${supportedFormats.join(' / ')})`}
+      icon="🔌"
+      isOpen={isOpen}
+      onClose={onClose}
+      defaultWidth={780}
+      defaultHeight={620}
+      zIndex={isPinnedOnTop ? 9700 : 9670}
+      initialMode={isDetachedFloat ? 'floating' : 'modal'}
     >
       <div
-        className={`pointer-events-auto ${
-          isDetachedFloat ? 'w-[540px] max-h-[82vh]' : 'w-full max-w-3xl max-h-[86vh]'
-        } flex flex-col smokey-panel border border-cyan-500/40 rounded-2xl shadow-[0_28px_70px_rgba(0,0,0,0.95)] overflow-hidden font-mono text-xs text-gray-200`}
+        className="w-full h-full flex flex-col smokey-panel font-mono text-xs text-gray-200"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -779,6 +781,6 @@ export const VstPluginBrowserModal: React.FC<VstPluginBrowserModalProps> = ({
           <span>Out-of-process 64-bit VST3 &amp; LV2 scanner • Direct .vst3 browse supported</span>
         </div>
       </div>
-    </div>
+    </DetachableModalFrame>
   );
 };

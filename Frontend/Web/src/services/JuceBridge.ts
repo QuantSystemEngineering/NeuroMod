@@ -956,6 +956,44 @@ export class JuceBridge {
     return this.invoke('renderTracktionMasterWav');
   }
 
+  public async executeDsl(
+    script: string,
+    label: string = 'DSL Script',
+    dryRun: boolean = false
+  ): Promise<{
+    ok: boolean;
+    dryRun?: boolean;
+    transaction?: string;
+    executedCount?: number;
+    actions?: string[];
+    errors?: string[];
+    canUndo?: boolean;
+    canRedo?: boolean;
+  }> {
+    return this.invoke('executeDsl', script, label, dryRun);
+  }
+
+  public async getPluginScanProgress(): Promise<{
+    scanning?: boolean;
+    currentPlugin?: string;
+    progress?: number;
+    foundCount?: number;
+  }> {
+    return this.invoke('getPluginScanProgress').catch(() => ({ scanning: false, progress: 0, foundCount: 0 }));
+  }
+
+  public async logDebugMarker(note: string, uiContext: Record<string, unknown> = {}): Promise<boolean> {
+    return this.invoke<boolean>('logDebugMarker', note, uiContext).catch(() => false);
+  }
+
+  public async setLoopRecordMode(mode: 'takes' | 'overdub' | 'replace'): Promise<boolean> {
+    return this.invoke<boolean>('setLoopRecordMode', mode).catch(() => false);
+  }
+
+  public async setRecordSource(source: 'auto' | 'resample' | 'hardware'): Promise<boolean> {
+    return this.invoke<boolean>('setRecordSource', source).catch(() => false);
+  }
+
   public async setAudioTrackMono(trackIndex: number, isMono: boolean): Promise<boolean> {
     return this.invoke<boolean>('setAudioTrackMono', trackIndex, isMono);
   }
@@ -1103,6 +1141,97 @@ export class JuceBridge {
 
   public async resetModMatrix(): Promise<boolean> {
     return this.invoke<boolean>('resetModMatrix');
+  }
+
+  // --- GDAW-001: Chaotic Attractor Bank & Audio-Rate Telemetry ---
+  public async setChaosParams(
+    rateHz: number,
+    chaosAmount: number,
+    frozen: boolean,
+    reseed: boolean = false,
+    seed?: number
+  ): Promise<boolean> {
+    const params = seed !== undefined
+      ? [rateHz, chaosAmount, frozen, reseed, seed]
+      : [rateHz, chaosAmount, frozen, reseed];
+    return this.invoke<boolean>('setChaosParams', ...params);
+  }
+
+  public async getChaosState(): Promise<{
+    rateHz: number;
+    chaosAmount: number;
+    frozen: boolean;
+    seed: number;
+    lorenz: number;
+    lorenzY: number;
+    rossler: number;
+    henon: number;
+    audioSub: number;
+    audioReese: number;
+  }> {
+    return this.invoke('getChaosState');
+  }
+
+  // --- GDAW-003 & GDAW-004: Source Direct Breakbeat Micro-Editor, Phase Camouflage & Akai Vintage Sampler ---
+  public async setBreakSliceParams(
+    sliceIndex: number,
+    isReverse: boolean,
+    pitchEnvAmount: number,
+    pitchEnvDecaySec: number,
+    gain: number,
+    pan: number
+  ): Promise<boolean> {
+    return this.invoke<boolean>(
+      'setBreakSliceParams',
+      sliceIndex,
+      isReverse,
+      pitchEnvAmount,
+      pitchEnvDecaySec,
+      gain,
+      pan
+    );
+  }
+
+  public async setBreakSliceMicroEdit(
+    sliceIndex: number,
+    startOffsetSamples: number,
+    ampDecaySec: number,
+    tuneSemitones: number
+  ): Promise<boolean> {
+    return this.invoke<boolean>('setBreakSliceMicroEdit', sliceIndex, startOffsetSamples, ampDecaySec, tuneSemitones);
+  }
+
+  public async setBreakCamouflageParams(hpfHz: number, monoFold: number): Promise<boolean> {
+    return this.invoke<boolean>('setBreakCamouflageParams', hpfHz, monoFold);
+  }
+
+  public async setVintageSamplerMode(
+    mode: 0 | 1 | 2,
+    rateHz: number = 22050,
+    cutoffHz: number = 9800,
+    resonance: number = 0.35
+  ): Promise<boolean> {
+    return this.invoke<boolean>('setVintageSamplerMode', mode, rateHz, cutoffHz, resonance);
+  }
+
+  // --- ARCH-P12-001/003: Layer 1 ProjectDocument Unidirectional Command Bridge ---
+  public async dispatchDocumentCommand(
+    type: string,
+    payload: Record<string, unknown> = {}
+  ): Promise<{ ok: boolean; snapshot?: any }> {
+    return this.invoke('dispatchDocumentCommand', type, payload);
+  }
+
+  public async getDocumentSnapshot(): Promise<any> {
+    return this.invoke('getDocumentSnapshot');
+  }
+
+  public async documentUndo(): Promise<any> {
+    return this.invoke('documentUndo');
+  }
+
+  public async documentRedo(): Promise<any> {
+    return this.invoke('documentRedo');
   }
 
   // --- Phase 4.7: Offline Stem & Master WAV Rendering ---
@@ -1297,6 +1426,46 @@ export class JuceBridge {
           enabled: true
         }));
         return Promise.resolve(true as unknown as T);
+      case 'setChaosParams': {
+        const [rateHz, chaosAmount, frozen, reseed, seed] = args as [number, number, boolean, boolean?, number?];
+        const st = (this.mockState as Record<string, unknown>).chaosState as
+          | { rateHz: number; chaosAmount: number; frozen: boolean; seed: number }
+          | undefined;
+        const nextSeed = reseed ? (seed ?? Math.floor(Date.now() % 1_000_000)) : (st?.seed ?? 1740174);
+        (this.mockState as Record<string, unknown>).chaosState = {
+          rateHz: Math.max(0.05, Math.min(25, rateHz ?? 1.8)),
+          chaosAmount: Math.max(0, Math.min(1, chaosAmount ?? 0.75)),
+          frozen: Boolean(frozen),
+          seed: nextSeed
+        };
+        return Promise.resolve(true as unknown as T);
+      }
+      case 'getChaosState': {
+        const st = ((this.mockState as Record<string, unknown>).chaosState as
+          | { rateHz: number; chaosAmount: number; frozen: boolean; seed: number }
+          | undefined) ?? { rateHz: 1.8, chaosAmount: 0.75, frozen: false, seed: 1740174 };
+        const t = st.frozen ? 0 : (Date.now() * 0.001 * st.rateHz);
+        return Promise.resolve({
+          ...st,
+          lorenz: Math.sin(t * 1.13) * Math.cos(t * 0.47 * (0.5 + st.chaosAmount)),
+          lorenzY: Math.cos(t * 0.89) * Math.sin(t * 0.61),
+          rossler: Math.sin(t * 1.7 + 0.4 * Math.sin(t * 0.5)),
+          henon: Math.max(-1, Math.min(1, Math.sin(Math.floor(t * 4) * 12.9898) * st.chaosAmount)),
+          audioSub: 0,
+          audioReese: 0
+        } as unknown as T);
+      }
+      case 'setBreakSliceParams':
+      case 'setBreakSliceMicroEdit':
+      case 'setBreakCamouflageParams':
+      case 'setVintageSamplerMode':
+        return Promise.resolve(true as unknown as T);
+      case 'dispatchDocumentCommand':
+        return Promise.resolve({ ok: true } as unknown as T);
+      case 'getDocumentSnapshot':
+      case 'documentUndo':
+      case 'documentRedo':
+        return Promise.resolve(null as unknown as T);
       case 'scanVstPlugins':
         return Promise.resolve({
           count: 4,

@@ -13,9 +13,9 @@ add_subdirectory("${TE_ROOT}/modules/juce" "${CMAKE_BINARY_DIR}/juce" EXCLUDE_FR
 add_subdirectory("${TE_ROOT}/modules" "${CMAKE_BINARY_DIR}/tracktion_modules" EXCLUDE_FROM_ALL)
 
 juce_add_gui_app(NeuroModV3_Tracktion
-    PRODUCT_NAME "NeuroMod v3.12"
+    PRODUCT_NAME "NeuroMod v3.21"
     COMPANY_NAME "DSGNRG"
-    VERSION 3.0.0
+    VERSION 3.21.0
     NEEDS_WEBVIEW2 TRUE
 )
 
@@ -56,5 +56,39 @@ target_link_libraries(NeuroModV3_Tracktion PRIVATE
     tracktion::tracktion_engine
     tracktion::tracktion_graph
     juce::juce_gui_extra
+    juce::juce_audio_utils
+)
+
+# Headless V3 4-Second Audio & MAGDA-Style DSL Contract Test
+juce_add_console_app(test_v3_headless_contract
+    PRODUCT_NAME "test_v3_headless_contract"
+    COMPANY_NAME "DSGNRG"
+    VERSION 3.0.0
+)
+
+juce_generate_juce_header(test_v3_headless_contract)
+
+target_sources(test_v3_headless_contract PRIVATE
+    Tests/test_v3_headless_contract.cpp
+)
+
+target_include_directories(test_v3_headless_contract PRIVATE
+    "${REPO_ROOT}/Source"
+)
+
+target_compile_features(test_v3_headless_contract PRIVATE cxx_std_20)
+
+target_compile_definitions(test_v3_headless_contract PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_PLUGINHOST_VST3=1
+    JUCE_PLUGINHOST_LV2=1
+    JUCE_USE_MP3AUDIOFORMAT=1
+    $<$<BOOL:${WIN32}>:JUCE_USE_WINDOWS_MEDIA_FORMAT=1>
+)
+
+target_link_libraries(test_v3_headless_contract PRIVATE
+    tracktion::tracktion_engine
+    tracktion::tracktion_graph
     juce::juce_audio_utils
 )

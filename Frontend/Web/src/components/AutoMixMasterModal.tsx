@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { DetachableModalFrame } from './windows/DetachableModalFrame';
 import { autoMixMasterEngine, LoudnessProfile, MixMasterReport } from '../audio/AutoMixMasterEngine';
 import { midiEngine, type MidiTrack } from '../core/MidiEngine';
 import {
@@ -83,8 +84,8 @@ export const AutoMixMasterModal: React.FC<AutoMixMasterModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-200">
-      <div className="relative w-full max-w-3xl bg-gray-900 border border-purple-500/30 rounded-2xl shadow-2xl shadow-purple-950/50 overflow-hidden flex flex-col">
+    <DetachableModalFrame id="auto-mix-master" title="AI Autonomous Mixing & Mastering" icon="✨" isOpen={isOpen} onClose={onClose} defaultWidth={800} defaultHeight={640} zIndex={9620}>
+      <div className="relative w-full bg-gray-900 flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 bg-gray-950/80 border-b border-gray-800">
           <div className="flex items-center space-x-3">
@@ -268,7 +269,7 @@ export const AutoMixMasterModal: React.FC<AutoMixMasterModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </DetachableModalFrame>
   );
 };
 

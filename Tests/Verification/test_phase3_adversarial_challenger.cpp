@@ -46,6 +46,7 @@ struct AudioThreadScope {
 // ==============================================================================
 #include "mock_juce/JuceHeader.h"
 #include "../../Source/DSP/ModulationMatrix.h"
+#include "../../Source/DSP/ChaoticAttractorBank.h"
 #include "../../Source/Core/LockFreeEventBus.h"
 #include "../../Source/Modules/Synth/NeuroReeseVoice.h"
 #include "../../Source/Modules/Synth/SubLock808Voice.h"
@@ -571,6 +572,56 @@ int main()
         CHALLENGE_ASSERT(sumConsumed.load() == sumProduced.load(), "Checksum equality across 2,000,000 events");
         CHALLENGE_PASS("5.4", "SPSC stress: 2,000,000 events transferred in " << elapsed
                               << "s -> " << (throughput / 1e6) << " Million events/sec with zero loss");
+        totalPasses++;
+    }
+
+    // ------------------------------------------------------------------
+    // SECTION 6: GDAW-001 Chaotic Attractor Bank & Audio-Rate Mod Taps
+    // ------------------------------------------------------------------
+    {
+        ChaoticAttractorBank bankA;
+        ChaoticAttractorBank bankB;
+        bankA.prepare(48000.0);
+        bankB.prepare(48000.0);
+        bankA.reset(0x1740C0DEULL);
+        bankB.reset(0x1740C0DEULL);
+        bankA.setParameters(6.5f, 0.95f, false);
+        bankB.setParameters(6.5f, 0.95f, false);
+
+        float maxAbs = 0.0f;
+        for (int blk = 0; blk < 400; ++blk)
+        {
+            bankA.processBlock(128, 48000.0);
+            bankB.processBlock(128, 48000.0);
+            const float lA = bankA.getLorenzValue();
+            const float rA = bankA.getRosslerValue();
+            const float hA = bankA.getHenonValue();
+            CHALLENGE_ASSERT(std::isfinite(lA) && std::isfinite(rA) && std::isfinite(hA), "Chaos outputs finite");
+            CHALLENGE_ASSERT(std::abs(lA) <= 1.0f && std::abs(rA) <= 1.0f && std::abs(hA) <= 1.0f, "Chaos outputs bounded");
+            CHALLENGE_ASSERT(std::abs(lA - bankB.getLorenzValue()) < 1e-6f, "Deterministic replay with identical seed");
+            maxAbs = std::max(maxAbs, std::max(std::abs(lA), std::abs(rA)));
+        }
+        CHALLENGE_ASSERT(maxAbs > 0.05f, "Chaotic attractors produce non-trivial motion");
+
+        // Verify Freeze Seed immutability
+        const float frozenL = bankA.getLorenzValue();
+        bankA.setParameters(6.5f, 0.95f, true);
+        bankA.processBlock(512, 48000.0);
+        CHALLENGE_ASSERT(bankA.getLorenzValue() == frozenL, "Frozen chaos attractor holds exact state");
+
+        // Verify Audio-Rate Modulation Tap
+        ModulationMatrix mm;
+        mm.prepare(48000.0, 256);
+        mm.setSlot(0, ModSource::AudioRateSub, ModDestination::ReeseCutoff, 0.5f, true);
+        std::array<float, 64> audioBlock{};
+        for (size_t i = 0; i < audioBlock.size(); ++i)
+            audioBlock[i] = (i == 16) ? -0.8f : 0.1f;
+        mm.pushAudioRateTap(ModSource::AudioRateSub, audioBlock.data(), static_cast<int>(audioBlock.size()));
+        mm.processSubBlock(64);
+        CHALLENGE_ASSERT(std::abs(mm.getRawModulation(ModDestination::ReeseCutoff) - (-0.4f)) < 1e-5f,
+                         "Audio-rate tap routes signed peak through ModulationMatrix");
+
+        CHALLENGE_PASS("6.1", "GDAW-001 Chaotic Attractor Bank (51,200 samples) & Audio-Rate Tap verified");
         totalPasses++;
     }
 

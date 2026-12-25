@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cassert>
+#include "VintageHardwareColoration.h"
 
 namespace DSGNRG::DSP
 {
@@ -28,6 +29,10 @@ struct SliceInfo
     float pitchEnvDecaySec = 0.035f;// Pitch envelope exponential decay time in seconds
     float gain = 1.0f;              // Normalized linear gain multiplier [0.0 .. 2.0]
     float pan = 0.0f;               // Stereo panning position [-1.0 (Left) .. +1.0 (Right)]
+    // GDAW-003: Source Direct Breakbeat Micro-Editor per-slice parameters
+    int64_t startOffsetSamples = 0; // Fine start-point trim offset within slice (>= 0)
+    float ampDecaySec = 0.0f;       // Tight exponential amplitude decay (0.0 = full slice, >0 = decay sec)
+    float tuneSemitones = 0.0f;     // Per-slice micro-pitch shift [-24.0 .. +24.0]
 };
 
 using BreakSlice = SliceInfo;
@@ -215,6 +220,8 @@ public:
         velocity = 1.0f;
         gain = 1.0f;
         pan = 0.0f;
+        ampEnv = 1.0f;
+        ampDecayCoeff = 1.0f;
         activeMidiNote = -1;
     }
 
@@ -228,7 +235,8 @@ public:
                     int64_t sliceStart, int64_t sliceEnd, bool reverse,
                     float tuneSemi, float punchSemi, float decaySec,
                     float noteVel, float sliceGain = 1.0f, float slicePan = 0.0f,
-                    int midiNote = -1, double sourceSr = 44100.0) noexcept
+                    int midiNote = -1, double sourceSr = 44100.0,
+                    int64_t startOffsetTrim = 0, float ampDecaySec = 0.0f) noexcept
     {
         if (channelData == nullptr || numChannels <= 0 || sliceStart < 0 || sliceEnd <= sliceStart || sliceEnd > bufferTotalSamples)
         {
@@ -236,16 +244,25 @@ public:
             return;
         }
 
+        const int64_t maxTrim = std::max<int64_t>(0, (sliceEnd - sliceStart) - 32);
+        const int64_t clampedTrim = std::clamp<int64_t>(startOffsetTrim, 0, maxTrim);
+        const int64_t effectiveStart = sliceStart + clampedTrim;
+
         activeBuffer = channelData;
         totalBufferSamples = bufferTotalSamples;
         channels = numChannels;
-        startSample = sliceStart;
+        startSample = effectiveStart;
         endSample = sliceEnd;
-        sliceLength = sliceEnd - sliceStart;
+        sliceLength = sliceEnd - effectiveStart;
         isReverse = reverse;
         velocity = noteVel;
         gain = sliceGain;
         pan = slicePan;
+        ampEnv = 1.0f;
+        if (ampDecaySec > 0.002f)
+            ampDecayCoeff = static_cast<float>(std::exp(-4.605170186 / (static_cast<double>(ampDecaySec) * sr)));
+        else
+            ampDecayCoeff = 1.0f;
         const float clampedPan = std::max(-1.0f, std::min(1.0f, pan));
         constexpr float pi = 3.14159265358979323846f;
         const float panAngle = (clampedPan + 1.0f) * 0.25f * pi;
@@ -349,6 +366,15 @@ public:
             }
         }
 
+        // GDAW-003: Per-slice tight exponential amplitude decay envelope
+        if (ampDecayCoeff < 1.0f)
+        {
+            fadeGain *= ampEnv;
+            ampEnv *= ampDecayCoeff;
+            if (ampEnv < 1.0e-4f)
+                stop();
+        }
+
         outL += sL * fadeGain * cachedGainL;
         outR += sR * fadeGain * cachedGainR;
 
@@ -381,6 +407,8 @@ private:
     float pan = 0.0f;
     float cachedGainL = 0.70710678f;
     float cachedGainR = 0.70710678f;
+    float ampEnv = 1.0f;
+    float ampDecayCoeff = 1.0f;
     int activeMidiNote = -1;
 };
 
@@ -733,6 +761,47 @@ public:
         }
     }
 
+    /**
+     * GDAW-003: Source Direct per-slice micro-editor parameters (start trim, tight amp decay, micro-pitch).
+     */
+    void setSliceMicroEdit(int sliceIndex, int64_t startOffsetSamples, float ampDecaySec, float tuneSemitones) noexcept
+    {
+        if (sliceIndex >= 0 && sliceIndex < static_cast<int>(kMaxSlices))
+        {
+            const int64_t trim = std::max<int64_t>(0, startOffsetSamples);
+            const float dec = std::clamp(ampDecaySec, 0.0f, 4.0f);
+            const float tune = std::clamp(tuneSemitones, -24.0f, 24.0f);
+            auto& s = slices[static_cast<size_t>(sliceIndex)];
+            auto& a = atomicSliceParams[static_cast<size_t>(sliceIndex)];
+            s.startOffsetSamples = trim;
+            s.ampDecaySec = dec;
+            s.tuneSemitones = tune;
+            a.startOffsetSamples.store(trim, std::memory_order_relaxed);
+            a.ampDecaySec.store(dec, std::memory_order_relaxed);
+            a.tuneSemitones.store(tune, std::memory_order_relaxed);
+        }
+    }
+
+    /**
+     * GDAW-003: Phase Camouflage bus sculpting (HPF to clear Kick/Sub mud + mono fold for punch).
+     */
+    void setPhaseCamouflage(float hpfHzVal, float monoFoldVal) noexcept
+    {
+        camouflageHpfHz.store(std::clamp(hpfHzVal, 0.0f, 450.0f), std::memory_order_relaxed);
+        camouflageMonoFold.store(std::clamp(monoFoldVal, 0.0f, 1.0f), std::memory_order_relaxed);
+    }
+
+    /**
+     * GDAW-004: Vintage Akai S950 / S3000XL sampler coloration output stage.
+     */
+    void setVintageSamplerMode(VintageSamplerMode mode, float rateHz = 22050.0f, float cutoffHz = 9800.0f, float resonance = 0.35f) noexcept
+    {
+        vintageSampler.setMode(mode);
+        vintageSampler.setCustomParams(rateHz, cutoffHz, resonance);
+    }
+
+    VintageSamplerMode getVintageSamplerMode() const noexcept { return vintageSampler.getMode(); }
+
     bool isAnalyzed() const noexcept { return isAnalyzedFlag.load(std::memory_order_acquire); }
     int64_t getTotalSamples() const noexcept { return totalAnalyzedSamples; }
 
@@ -789,14 +858,16 @@ public:
                                 bounds.startSample,
                                 bounds.endSample,
                                 dyn.isReverse.load(std::memory_order_relaxed),
-                                0.0f,
+                                dyn.tuneSemitones.load(std::memory_order_relaxed),
                                 dyn.pitchEnvAmount.load(std::memory_order_relaxed),
                                 dyn.pitchEnvDecaySec.load(std::memory_order_relaxed),
                                 velocity,
                                 dyn.gain.load(std::memory_order_relaxed),
                                 dyn.pan.load(std::memory_order_relaxed),
                                 midiNoteNumber,
-                                asset.sampleRate);
+                                asset.sampleRate,
+                                dyn.startOffsetSamples.load(std::memory_order_relaxed),
+                                dyn.ampDecaySec.load(std::memory_order_relaxed));
     }
 
     void noteOff(int midiChannel, int midiNoteNumber) noexcept
@@ -852,6 +923,50 @@ public:
                 }
             }
         }
+
+        // GDAW-003 & GDAW-004: Post-voice Phase Camouflage (HPF + Mono Fold) & Akai Vintage Sampler Stage
+        const float hpfHz = camouflageHpfHz.load(std::memory_order_relaxed);
+        const float monoFold = camouflageMonoFold.load(std::memory_order_relaxed);
+        const bool useHpf = hpfHz > 15.0f;
+        const bool useMono = monoFold > 1.0e-4f && outR != nullptr;
+        const bool useVintage = vintageSampler.getMode() != VintageSamplerMode::Bypass;
+
+        if (useHpf || useMono || useVintage)
+        {
+            const float hpfAlpha = useHpf
+                ? std::clamp(static_cast<float>(1.0 - std::exp(-6.283185307179586 * static_cast<double>(hpfHz) / std::max(8000.0, currentSampleRate))), 0.001f, 0.99f)
+                : 0.0f;
+
+            for (int i = 0; i < numSamples; ++i)
+            {
+                float sL = outL[i];
+                float sR = (outR != nullptr) ? outR[i] : sL;
+
+                if (useHpf)
+                {
+                    camoLpL += hpfAlpha * (sL - camoLpL);
+                    camoLpR += hpfAlpha * (sR - camoLpR);
+                    sL -= camoLpL;
+                    sR -= camoLpR;
+                }
+
+                if (useMono)
+                {
+                    const float mid = 0.5f * (sL + sR);
+                    sL = sL + monoFold * (mid - sL);
+                    sR = sR + monoFold * (mid - sR);
+                }
+
+                if (useVintage)
+                {
+                    vintageSampler.processStereo(sL, sR);
+                }
+
+                outL[i] = std::isfinite(sL) ? sL : 0.0f;
+                if (outR != nullptr)
+                    outR[i] = std::isfinite(sR) ? sR : 0.0f;
+            }
+        }
     }
 
     template <typename AudioBufferType>
@@ -900,6 +1015,9 @@ private:
         std::atomic<float> pitchEnvDecaySec{0.035f};
         std::atomic<float> gain{1.0f};
         std::atomic<float> pan{0.0f};
+        std::atomic<int64_t> startOffsetSamples{0};
+        std::atomic<float> ampDecaySec{0.0f};
+        std::atomic<float> tuneSemitones{0.0f};
     };
 
     void syncAudioAssetOnAudioThread() noexcept
@@ -1111,6 +1229,13 @@ private:
     int64_t totalAnalyzedSamples = 0;
     double currentSampleRate = 44100.0;
     std::atomic<bool> isAnalyzedFlag{false};
+
+    // GDAW-003 & GDAW-004: Phase Camouflage + Vintage Sampler State
+    std::atomic<float> camouflageHpfHz{0.0f};
+    std::atomic<float> camouflageMonoFold{0.0f};
+    float camoLpL{0.0f};
+    float camoLpR{0.0f};
+    AkaiSamplerStage vintageSampler;
 };
 
 } // namespace DSGNRG::DSP

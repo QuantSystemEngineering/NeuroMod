@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { DetachableModalFrame } from './windows/DetachableModalFrame';
 import { ArrangerClip, detectClipTempo } from '../types/ArrangerClipTypes';
 import { SubgenreTag } from '../core/LibraryVault';
 import { X, Scissors, Sliders, Layers, Gauge, Save, Sparkles } from 'lucide-react';
@@ -110,12 +111,9 @@ export const ClipFunctionsModal: React.FC<ClipFunctionsModalProps> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[220] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-      onClick={onClose}
-    >
+    <DetachableModalFrame id="clip-functions" title="Clip Functions" icon="✂️" isOpen={true} onClose={onClose} defaultWidth={500} defaultHeight={480} zIndex={9650}>
       <div
-        className="w-full max-w-md smokey-panel border border-cyan-500/40 rounded-2xl shadow-[0_28px_70px_rgba(0,0,0,0.95)] p-5 text-xs font-mono text-gray-200 space-y-4"
+        className="w-full smokey-panel p-5 text-xs font-mono text-gray-200 space-y-4"
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-white/10 pb-3">
@@ -470,7 +468,7 @@ export const ClipFunctionsModal: React.FC<ClipFunctionsModalProps> = ({
           </div>
         )}
       </div>
-    </div>
+    </DetachableModalFrame>
   );
 };
 

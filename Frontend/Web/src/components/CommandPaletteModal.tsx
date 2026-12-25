@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Search, Command, X, Keyboard } from 'lucide-react';
+import { DetachableModalFrame } from './windows/DetachableModalFrame';
 
 export interface CommandPaletteAction {
   id: string;
@@ -61,14 +62,17 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-[9700] bg-black/70 backdrop-blur-sm flex items-start justify-center pt-[12vh] p-4"
-      onClick={onClose}
+    <DetachableModalFrame
+      id="command-palette"
+      title={showShortcuts ? 'Keyboard Shortcut HUD' : 'Command Palette (Ctrl+K)'}
+      icon="⌘"
+      isOpen={isOpen}
+      onClose={onClose}
+      defaultWidth={580}
+      defaultHeight={460}
+      zIndex={9850}
     >
-      <div
-        className="w-full max-w-xl bg-[#0e111a] border border-white/15 rounded-xl shadow-[0_24px_64px_rgba(0,0,0,0.92)] overflow-hidden font-mono text-xs text-gray-200"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="w-full h-full bg-[#0e111a] overflow-hidden font-mono text-xs text-gray-200 flex flex-col">
         <div className="px-3.5 py-2.5 bg-[#121622] border-b border-white/10 flex items-center gap-2">
           {showShortcuts ? (
             <Keyboard className="w-4 h-4 text-cyan-400 flex-shrink-0" />
@@ -173,6 +177,6 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
           </div>
         )}
       </div>
-    </div>
+    </DetachableModalFrame>
   );
 };

@@ -7,6 +7,7 @@ import {
   MOD_DESTINATIONS
 } from '../types/ModulationMatrixTypes';
 import { JuceBridge } from '../services/JuceBridge';
+import { MidiLearnable } from './controls/MidiLearnable';
 
 interface ModulationMatrixTabProps {
   onLog?: (msg: string, type?: 'info' | 'error' | 'success') => void;
@@ -29,6 +30,14 @@ export const ModulationMatrixTab: React.FC<ModulationMatrixTabProps> = ({ onLog 
   const [activeBank, setActiveBank] = useState<Bank>('A');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [searchTerm, setSearchTerm] = useState<string>('');
+
+  // GDAW-001: Chaotic Attractor Bank & Live Phase Scope state
+  const [chaosRateHz, setChaosRateHz] = useState<number>(1.8);
+  const [chaosAmount, setChaosAmount] = useState<number>(0.75);
+  const [chaosFrozen, setChaosFrozen] = useState<boolean>(false);
+  const [chaosSeed, setChaosSeed] = useState<number>(1740174);
+  const chaosCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const chaosTrailRef = useRef<Array<{ x: number; y: number; r: number; h: number }>>([]);
 
   // Throttle timer map for high-frequency slider scrub
   const throttleTimers = useRef<Map<number, number>>(new Map());
@@ -57,6 +66,95 @@ export const ModulationMatrixTab: React.FC<ModulationMatrixTabProps> = ({ onLog 
       throttleTimers.current.clear();
     };
   }, []);
+
+  // GDAW-001: Poll chaotic attractor state & render 2D phase-portrait + trace scope
+  useEffect(() => {
+    let alive = true;
+    const poll = async () => {
+      // PERF-P11-001/002: Skip IPC polling when backgrounded or frozen
+      if (typeof document !== 'undefined' && document.hidden) return;
+      try {
+        const st = await JuceBridge.getInstance().getChaosState();
+        if (!alive || !st) return;
+        setChaosSeed(st.seed);
+        const trail = chaosTrailRef.current;
+        trail.push({ x: st.lorenz, y: st.lorenzY, r: st.rossler, h: st.henon });
+        if (trail.length > 64) trail.shift();
+
+        const canvas = chaosCanvasRef.current;
+        if (canvas) {
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            const w = canvas.width;
+            const h = canvas.height;
+            ctx.fillStyle = '#090910';
+            ctx.fillRect(0, 0, w, h);
+            ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+            ctx.beginPath();
+            ctx.moveTo(0, h / 2);
+            ctx.lineTo(w, h / 2);
+            ctx.stroke();
+
+            // Lorenz trace (rose)
+            ctx.strokeStyle = '#fb7185';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            trail.forEach((pt, i) => {
+              const px = (i / 63) * w;
+              const py = h / 2 - pt.x * (h * 0.42);
+              if (i === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            });
+            ctx.stroke();
+
+            // Rössler trace (cyan)
+            ctx.strokeStyle = '#22d3ee';
+            ctx.lineWidth = 1.1;
+            ctx.beginPath();
+            trail.forEach((pt, i) => {
+              const px = (i / 63) * w;
+              const py = h / 2 - pt.r * (h * 0.42);
+              if (i === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            });
+            ctx.stroke();
+
+            // Hénon stepped dots (amber)
+            ctx.fillStyle = '#fb923c';
+            trail.forEach((pt, i) => {
+              if (i % 4 === 0) {
+                const px = (i / 63) * w;
+                const py = h / 2 - pt.h * (h * 0.42);
+                ctx.fillRect(px - 1, py - 1, 2.5, 2.5);
+              }
+            });
+          }
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+    };
+    const id = window.setInterval(poll, 80);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, []);
+
+  const updateChaos = useCallback(
+    (rate: number, amt: number, frz: boolean, reseed: boolean = false) => {
+      setChaosRateHz(rate);
+      setChaosAmount(amt);
+      setChaosFrozen(frz);
+      JuceBridge.getInstance()
+        .setChaosParams(rate, amt, frz, reseed)
+        .catch(() => {});
+      if (reseed) {
+        onLogRef.current?.('Re-seeded Chaotic Attractor Bank (Lorenz / Rössler / Hénon)', 'info');
+      }
+    },
+    []
+  );
 
   // Dispatch slot mutation to JUCE bridge (with optional throttling)
   const dispatchSlotUpdate = useCallback((slot: ModSlotDto, immediate: boolean = false) => {
@@ -201,6 +299,113 @@ export const ModulationMatrixTab: React.FC<ModulationMatrixTabProps> = ({ onLog 
               <span>•</span>
               <span className="text-cyan-400 font-semibold">{activeCount} / 64 Active</span>
             </div>
+          </div>
+        </div>
+
+        {/* GDAW-001: Chaotic Attractor & Audio-Rate Live Scope Strip */}
+        <div className="flex flex-wrap items-center gap-3 px-3 py-1.5 rounded-lg bg-[#0b0b14] border border-rose-500/25 text-[11px]">
+          <div className="flex items-center gap-1.5">
+            <span className="text-rose-400 font-bold">🦋 CHAOS BANK</span>
+            <span className="text-gray-500 font-mono">#{chaosSeed}</span>
+          </div>
+          <MidiLearnable
+            targetId="chaos_rate_hz"
+            label="Chaos Bank Rate (Hz)"
+            module="Modulation"
+            onMidiValue={(n) => updateChaos(Number((0.1 + n * 19.9).toFixed(1)), chaosAmount, chaosFrozen)}
+          >
+          <label className="flex items-center gap-1 text-gray-300">
+            <span>Rate</span>
+            <input
+              type="range"
+              min={0.1}
+              max={20}
+              step={0.1}
+              value={chaosRateHz}
+              onChange={(e) => updateChaos(parseFloat(e.target.value), chaosAmount, chaosFrozen)}
+              className="w-16 accent-rose-400"
+            />
+            <span className="w-10 text-right text-rose-300">{chaosRateHz.toFixed(1)}Hz</span>
+          </label>
+          </MidiLearnable>
+          <MidiLearnable
+            targetId="chaos_amount"
+            label="Chaos Bank Amount"
+            module="Modulation"
+            onMidiValue={(n) => updateChaos(chaosRateHz, Number(n.toFixed(2)), chaosFrozen)}
+          >
+          <label className="flex items-center gap-1 text-gray-300">
+            <span>Chaos</span>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={chaosAmount}
+              onChange={(e) => updateChaos(chaosRateHz, parseFloat(e.target.value), chaosFrozen)}
+              className="w-14 accent-pink-400"
+            />
+            <span className="w-8 text-right text-pink-300">{Math.round(chaosAmount * 100)}%</span>
+          </label>
+          </MidiLearnable>
+          <MidiLearnable
+            targetId="chaos_freeze"
+            label="Chaos Bank Freeze"
+            module="Modulation"
+            mode="toggle"
+            onMidiValue={(n) => updateChaos(chaosRateHz, chaosAmount, n >= 0.5)}
+          >
+          <button
+            type="button"
+            onClick={() => updateChaos(chaosRateHz, chaosAmount, !chaosFrozen)}
+            className={`px-2 py-0.5 rounded border text-[10px] font-bold transition ${
+              chaosFrozen
+                ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                : 'bg-gray-900 border-gray-700 text-gray-300 hover:border-cyan-500/50'
+            }`}
+            title="Freeze chaotic attractor state (Manifesto Seed-Freeze)"
+          >
+            {chaosFrozen ? '❄️ FROZEN' : '❄️ Freeze'}
+          </button>
+          </MidiLearnable>
+          <button
+            type="button"
+            onClick={() => updateChaos(chaosRateHz, chaosAmount, chaosFrozen, true)}
+            className="px-2 py-0.5 rounded border border-rose-500/40 bg-rose-950/40 text-rose-200 hover:bg-rose-900/50 text-[10px] font-bold"
+            title="Re-seed Lorenz / Rössler / Hénon initial state"
+          >
+            🎲 Seed
+          </button>
+          <canvas
+            ref={chaosCanvasRef}
+            width={120}
+            height={28}
+            className="rounded border border-gray-800 bg-[#090910]"
+            title="Live Lorenz (rose), Rössler (cyan), Hénon (orange) scope"
+          />
+
+          {/* UX-P10-004: 1-Click Living Modulation Quick-Patch Recipes */}
+          <div className="flex flex-wrap items-center gap-1 pl-2 border-l border-rose-500/25">
+            {[
+              { label: '+ Lorenz → Reese Cut', src: ModSource.ChaosLorenz, dst: ModDestination.ReeseCutoff, amt: 0.45 },
+              { label: '+ Rössler → Verve Cut', src: ModSource.ChaosRossler, dst: ModDestination.VerveFilterCutoff, amt: 0.5 },
+              { label: '+ Audio Sub → Reese Drive', src: ModSource.AudioRateSub, dst: ModDestination.ReeseDrive, amt: 0.4 },
+            ].map((q) => (
+              <button
+                key={q.label}
+                type="button"
+                onClick={() => {
+                  const emptyIdx = slots.findIndex((s) => s.source === ModSource.None || s.destination === ModDestination.None);
+                  const targetIdx = emptyIdx >= 0 ? emptyIdx : 0;
+                  handleUpdateSlot(targetIdx, { source: q.src, destination: q.dst, amount: q.amt, enabled: true }, true);
+                  onLogRef.current?.(`Quick-Patched Slot #${targetIdx + 1}: ${q.label}`, 'success');
+                }}
+                className="px-1.5 py-0.5 rounded bg-rose-950/50 hover:bg-rose-900/60 border border-rose-500/30 text-rose-200 text-[10px] font-semibold transition"
+                title="Wire this living modulation route into the next available matrix slot"
+              >
+                {q.label}
+              </button>
+            ))}
           </div>
         </div>
 

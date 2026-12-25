@@ -16,6 +16,9 @@
 #include "Core/TransportController.h"
 #include "Audio/TelemetryFifo.h"
 #include "DSP/ModulationMatrix.h"
+#include "DSP/ChaoticAttractorBank.h"
+#include "Core/RtAssertions.h"
+#include "Core/ProjectDocument.h"
 #include "Core/LockFreeEventBus.h"
 #include "DSP/SpectralBreakSlicer.h"
 #include "Core/PluginHostManager.h"
@@ -214,13 +217,52 @@ public:
     void setMasterSendEnabled(bool enabled) noexcept { masterSendEnabled.store(enabled, std::memory_order_relaxed); }
     bool isMasterSendEnabled() const noexcept { return masterSendEnabled.load(std::memory_order_relaxed); }
 
+    // ARCH-P12-001/002: Layer 1 ProjectDocument (Single Source of Truth) + Layer 2 Shadow-Copy Bridge
+    DSGNRG::Core::ProjectDocument& getProjectDocument() noexcept { return projectDocument; }
+    const DSGNRG::Core::ProjectDocument& getProjectDocument() const noexcept { return projectDocument; }
+    bool dispatchDocumentCommand(const juce::String& type, const juce::var& payload);
+    bool undoDocument();
+    bool redoDocument();
+    void publishDocumentShadowSnapshot();
+
     // Audio Telemetry FIFO
     DSGNRG::Audio::TelemetryFifo& getTelemetryFifo() noexcept { return telemetryFifo; }
     const DSGNRG::Audio::TelemetryFifo& getTelemetryFifo() const noexcept { return telemetryFifo; }
 
-    // Phase 3: Dynamic Modulation Matrix & Lock-Free Event Bus
+    // MIDI-LEARN-002: Zero-alloc, lock-free SPSC ring buffer forwarding hardware/host MIDI CC & Note-On to UI
+    struct MidiLearnEvent
+    {
+        uint8_t kind = 0;    // 0 = CC, 1 = NoteOn
+        uint8_t channel = 0; // 0..15
+        uint8_t number = 0;  // CC or Note 0..127
+        uint8_t value = 0;   // 0..127
+    };
+
+    void pushMidiLearnEventRT(uint8_t kind, uint8_t ch0, uint8_t num, uint8_t val) noexcept
+    {
+        const uint32_t head = midiLearnHead.load(std::memory_order_relaxed);
+        const uint32_t next = (head + 1u) & 63u;
+        if (next == midiLearnTail.load(std::memory_order_acquire))
+            return; // Full: drop non-blockingly on audio thread
+        midiLearnRing[head] = { kind, ch0, num, val };
+        midiLearnHead.store(next, std::memory_order_release);
+    }
+
+    bool popMidiLearnEventUI(MidiLearnEvent& out) noexcept
+    {
+        const uint32_t tail = midiLearnTail.load(std::memory_order_relaxed);
+        if (tail == midiLearnHead.load(std::memory_order_acquire))
+            return false;
+        out = midiLearnRing[tail];
+        midiLearnTail.store((tail + 1u) & 63u, std::memory_order_release);
+        return true;
+    }
+
+    // Phase 3 & GDAW-001: Dynamic Modulation Matrix, Chaotic Attractor Bank & Lock-Free Event Bus
     DSGNRG::DSP::ModulationMatrix& getModulationMatrix() noexcept { return modMatrix; }
     const DSGNRG::DSP::ModulationMatrix& getModulationMatrix() const noexcept { return modMatrix; }
+    DSGNRG::DSP::ChaoticAttractorBank& getChaosBank() noexcept { return chaosBank; }
+    const DSGNRG::DSP::ChaoticAttractorBank& getChaosBank() const noexcept { return chaosBank; }
     DSGNRG::Core::LockFreeEventBus<DSGNRG::Core::RealtimeEvent, 1024>& getEventBus() noexcept { return eventBus; }
     const DSGNRG::Core::LockFreeEventBus<DSGNRG::Core::RealtimeEvent, 1024>& getEventBus() const noexcept { return eventBus; }
 
@@ -301,6 +343,8 @@ public:
     /** Message-thread safe: requests a smooth 4ms anti-click fade-in at playback start. */
     void requestTransportFadeIn() noexcept
     {
+        // AUDIO-FIX-001: Cancel any pending panic/fade-out before starting fade-in on rapid Pause -> Play
+        panicRequested.store(false, std::memory_order_release);
         fadeInRequested.store(true, std::memory_order_release);
     }
 
@@ -424,9 +468,15 @@ private:
     std::atomic<uint16_t> channelSoloMask{0};
     std::atomic<bool> masterSendEnabled{true};
     DSGNRG::Audio::TelemetryFifo telemetryFifo;
+    DSGNRG::Core::ProjectDocument projectDocument;
+    DSGNRG::Core::ShadowCopySlot<DSGNRG::Core::RoutingShadowSnapshot> routingShadowSlot;
+    std::array<MidiLearnEvent, 64> midiLearnRing{};
+    std::atomic<uint32_t> midiLearnHead{0};
+    std::atomic<uint32_t> midiLearnTail{0};
 
-    // Phase 3: Modulation Matrix, Event Bus & Cached APVTS Pointers
+    // Phase 3 & GDAW-001: Modulation Matrix, Chaotic Attractor Bank, Event Bus & Cached APVTS Pointers
     DSGNRG::DSP::ModulationMatrix modMatrix;
+    DSGNRG::DSP::ChaoticAttractorBank chaosBank;
     DSGNRG::Core::LockFreeEventBus<DSGNRG::Core::RealtimeEvent, 1024> eventBus;
     APVTSParamPointers paramPointers;
 

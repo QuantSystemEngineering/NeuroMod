@@ -483,6 +483,46 @@ public:
             completion(juce::var(true));
         });
 
+        // GDAW-001: Chaotic Attractor Bank Native Bindings
+        browserOptions = browserOptions.withNativeFunction("setChaosParams", [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion completion)
+        {
+            if (args.size() >= 3)
+            {
+                const float rateHz = static_cast<float>(args[0]);
+                const float chaosAmt = static_cast<float>(args[1]);
+                const bool frozen = static_cast<bool>(args[2]);
+                audioProcessor.getChaosBank().setParameters(rateHz, chaosAmt, frozen);
+                if (args.size() >= 4 && static_cast<bool>(args[3]))
+                {
+                    const uint64_t newSeed = args.size() >= 5
+                        ? static_cast<uint64_t>(static_cast<int64_t>(args[4]))
+                        : static_cast<uint64_t>(juce::Time::getHighResolutionTicks());
+                    audioProcessor.getChaosBank().reset(newSeed);
+                }
+                completion(juce::var(true));
+                return;
+            }
+            completion(juce::var(false));
+        });
+
+        browserOptions = browserOptions.withNativeFunction("getChaosState", [this](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion completion)
+        {
+            const auto& cb = audioProcessor.getChaosBank();
+            const auto& mm = audioProcessor.getModulationMatrix();
+            juce::DynamicObject::Ptr obj = new juce::DynamicObject();
+            obj->setProperty("rateHz", static_cast<double>(cb.getRateHz()));
+            obj->setProperty("chaosAmount", static_cast<double>(cb.getChaosAmount()));
+            obj->setProperty("frozen", cb.isFrozen());
+            obj->setProperty("seed", static_cast<juce::int64>(cb.getSeed()));
+            obj->setProperty("lorenz", static_cast<double>(cb.getLorenzValue()));
+            obj->setProperty("lorenzY", static_cast<double>(cb.getLorenzYValue()));
+            obj->setProperty("rossler", static_cast<double>(cb.getRosslerValue()));
+            obj->setProperty("henon", static_cast<double>(cb.getHenonValue()));
+            obj->setProperty("audioSub", static_cast<double>(mm.getSourceValue(DSGNRG::DSP::ModSource::AudioRateSub)));
+            obj->setProperty("audioReese", static_cast<double>(mm.getSourceValue(DSGNRG::DSP::ModSource::AudioRateReese)));
+            completion(juce::var(obj.get()));
+        });
+
         // 9. Phase 4 / M2: SpectralBreakSlicer & DrumSynthesiser Native Bindings
         browserOptions = browserOptions.withNativeFunction("getBreakSlices", [this](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion completion)
         {
@@ -502,6 +542,9 @@ public:
                 sObj->setProperty("pitchEnvDecaySec", static_cast<double>(s.pitchEnvDecaySec));
                 sObj->setProperty("gain", static_cast<double>(s.gain));
                 sObj->setProperty("pan", static_cast<double>(s.pan));
+                sObj->setProperty("startOffsetSamples", static_cast<double>(s.startOffsetSamples));
+                sObj->setProperty("ampDecaySec", static_cast<double>(s.ampDecaySec));
+                sObj->setProperty("tuneSemitones", static_cast<double>(s.tuneSemitones));
                 slicesArr.add(juce::var(sObj.get()));
             }
             completion(juce::var(slicesArr));
@@ -522,6 +565,53 @@ public:
                 slicer.setSliceReverse(sliceIdx, isRev);
                 slicer.setSlicePitchEnv(sliceIdx, pitchAmt, pitchDecay);
                 slicer.setSliceGainPan(sliceIdx, gain, pan);
+                completion(juce::var(true));
+                return;
+            }
+            completion(juce::var(false));
+        });
+
+        // GDAW-003: Source Direct Breakbeat Micro-Editor & Phase Camouflage Bindings
+        browserOptions = browserOptions.withNativeFunction("setBreakSliceMicroEdit", [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion completion)
+        {
+            if (args.size() >= 4)
+            {
+                const int sliceIdx = juce::jlimit(0, 15, static_cast<int>(args[0]));
+                const int64_t startOffset = static_cast<int64_t>(std::max(0.0, static_cast<double>(args[1])));
+                const float ampDecaySec = static_cast<float>(args[2]);
+                const float tuneSemi = static_cast<float>(args[3]);
+                audioProcessor.getBreakSlicer().setSliceMicroEdit(sliceIdx, startOffset, ampDecaySec, tuneSemi);
+                completion(juce::var(true));
+                return;
+            }
+            completion(juce::var(false));
+        });
+
+        browserOptions = browserOptions.withNativeFunction("setBreakCamouflageParams", [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion completion)
+        {
+            if (args.size() >= 2)
+            {
+                const float hpfHz = static_cast<float>(args[0]);
+                const float monoFold = static_cast<float>(args[1]);
+                audioProcessor.getBreakSlicer().setPhaseCamouflage(hpfHz, monoFold);
+                completion(juce::var(true));
+                return;
+            }
+            completion(juce::var(false));
+        });
+
+        // GDAW-004: Vintage Akai S950 / S3000XL Sampler Coloration Binding
+        browserOptions = browserOptions.withNativeFunction("setVintageSamplerMode", [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion completion)
+        {
+            if (args.size() >= 1)
+            {
+                const int modeInt = juce::jlimit(0, 2, static_cast<int>(args[0]));
+                const float rateHz = args.size() >= 2 ? static_cast<float>(args[1]) : 22050.0f;
+                const float cutoffHz = args.size() >= 3 ? static_cast<float>(args[2]) : 9800.0f;
+                const float resonance = args.size() >= 4 ? static_cast<float>(args[3]) : 0.35f;
+                audioProcessor.getBreakSlicer().setVintageSamplerMode(
+                    static_cast<DSGNRG::DSP::VintageSamplerMode>(modeInt),
+                    rateHz, cutoffHz, resonance);
                 completion(juce::var(true));
                 return;
             }
@@ -1049,6 +1139,40 @@ public:
                 return;
             }
             completion(juce::var(false));
+        });
+
+        // ARCH-P12-001/002: Unidirectional ProjectDocument (Layer 1) JSON-RPC Bridge
+        browserOptions = browserOptions.withNativeFunction("dispatchDocumentCommand", [this](const juce::Array<juce::var>& args, juce::WebBrowserComponent::NativeFunctionCompletion completion)
+        {
+            if (args.size() >= 1)
+            {
+                const juce::String type = args[0].toString();
+                const juce::var payload = args.size() >= 2 ? args[1] : juce::var();
+                const bool ok = audioProcessor.dispatchDocumentCommand(type, payload);
+                juce::DynamicObject::Ptr res = new juce::DynamicObject();
+                res->setProperty("ok", ok);
+                res->setProperty("snapshot", audioProcessor.getProjectDocument().toJsonVar());
+                completion(juce::var(res.get()));
+                return;
+            }
+            completion(juce::var(false));
+        });
+
+        browserOptions = browserOptions.withNativeFunction("getDocumentSnapshot", [this](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion completion)
+        {
+            completion(audioProcessor.getProjectDocument().toJsonVar());
+        });
+
+        browserOptions = browserOptions.withNativeFunction("documentUndo", [this](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion completion)
+        {
+            audioProcessor.undoDocument();
+            completion(audioProcessor.getProjectDocument().toJsonVar());
+        });
+
+        browserOptions = browserOptions.withNativeFunction("documentRedo", [this](const juce::Array<juce::var>&, juce::WebBrowserComponent::NativeFunctionCompletion completion)
+        {
+            audioProcessor.redoDocument();
+            completion(audioProcessor.getProjectDocument().toJsonVar());
         });
 
         // 6c2. Phase 5.3 & 5.4: Native Audio Track Import & Recording Transport IPC
@@ -1945,18 +2069,16 @@ public:
 #ifdef DSGNRG_DEBUG_LOG
             juce::File debugLog("G:/ANITGRAVITY_PROJECTS/DSGNRG_DNB_MIDI_VST3/standalone_debug.log");
 #endif
-            // Normalize path: "/" or "" -> "index.html"
+            // Strip query params or hash first so "/?v=<ts>" resolves cleanly to "index.html"
             juce::String path = url;
-            if (path.startsWithChar('/'))
-                path = path.substring(1);
-            if (path.isEmpty() || path == "/")
-                path = "index.html";
-
-            // Strip query params or hash if any
             if (path.containsChar('?'))
                 path = path.upToFirstOccurrenceOf("?", false, false);
             if (path.containsChar('#'))
                 path = path.upToFirstOccurrenceOf("#", false, false);
+            if (path.startsWithChar('/'))
+                path = path.substring(1);
+            if (path.isEmpty() || path == "/")
+                path = "index.html";
 
             const std::string cacheKey = path.toStdString();
             {
@@ -2190,6 +2312,30 @@ private:
         if (webView == nullptr)
             return;
 
+        // MIDI-LEARN-002: Drain lock-free hardware/host MIDI CC & Note events BEFORE silent-frame early return
+        {
+            DSGNRGAudioProcessor::MidiLearnEvent mlEv;
+            int drained = 0;
+            while (drained < 16 && audioProcessor.popMidiLearnEventUI(mlEv))
+            {
+                juce::DynamicObject::Ptr obj = new juce::DynamicObject();
+                obj->setProperty("channel", static_cast<int>(mlEv.channel));
+                if (mlEv.kind == 0)
+                {
+                    obj->setProperty("cc", static_cast<int>(mlEv.number));
+                    obj->setProperty("value", static_cast<double>(mlEv.value) / 127.0);
+                    webView->emitEventIfBrowserIsVisible("midiCC", juce::var(obj.get()));
+                }
+                else
+                {
+                    obj->setProperty("note", static_cast<int>(mlEv.number));
+                    obj->setProperty("velocity", static_cast<double>(mlEv.value) / 127.0);
+                    webView->emitEventIfBrowserIsVisible("midiNote", juce::var(obj.get()));
+                }
+                ++drained;
+            }
+        }
+
         DSGNRG::Audio::TelemetryFrame frame;
         if (audioProcessor.getTelemetryFifo().popLatestFrame(frame))
         {
@@ -2264,9 +2410,10 @@ private:
             addAndMakeVisible(*webView);
             webView->setBounds(getLocalBounds());
 
-            auto targetUrl = juce::WebBrowserComponent::getResourceProviderRoot();
+            auto targetUrl = juce::WebBrowserComponent::getResourceProviderRoot()
+                           + "?v=" + juce::String(juce::Time::currentTimeMillis());
 #ifdef DSGNRG_DEBUG_LOG
-            debugLog.appendText("Navigating to ResourceProvider root: " + targetUrl + "\n");
+            debugLog.appendText("Navigating to ResourceProvider root (cache-busted): " + targetUrl + "\n");
 #endif
             webView->goToURL(targetUrl);
 #ifdef DSGNRG_DEBUG_LOG

@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
 import { KnobConfig, dragNorm, normToValue, valueToNorm } from './knobMath';
 import { JuceBridge } from '../../services/JuceBridge';
+import { MidiLearnable } from './MidiLearnable';
 
 interface Props extends KnobConfig {
   value: number;
@@ -68,8 +69,15 @@ export const RotaryKnob: React.FC<Props> = ({
     ? describeArc(cx, cy, r, Math.min(valueStart, angle), Math.max(valueStart, angle))
     : '';
   const displayValue = formatValue ? formatValue(value) : value.toFixed(1);
+  const learnId = paramId || (label ? `knob_${label.toLowerCase().replace(/[^a-z0-9]+/g, '_')}` : 'knob_param');
 
   return (
+    <MidiLearnable
+      targetId={learnId}
+      label={label || paramId || 'Rotary Knob'}
+      module="Controls"
+      onMidiValue={(norm01) => onChange(normToValue(norm01, cfg))}
+    >
     <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 2, userSelect: 'none' }}>
       <div
         role="slider"
@@ -120,6 +128,7 @@ export const RotaryKnob: React.FC<Props> = ({
       {label && <span style={{ fontSize: 9, color: '#94a3b8', fontFamily: 'monospace', textTransform: 'uppercase' }}>{label}</span>}
       {formatValue && <span style={{ fontSize: 9, color: '#e2e8f0', fontFamily: 'monospace', fontWeight: 700 }}>{displayValue}</span>}
     </div>
+    </MidiLearnable>
   );
 };
 export default RotaryKnob;
